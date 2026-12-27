@@ -8,6 +8,11 @@
 ## Offen
 1. Pléiades-Dateien an echten Daten testen (Höhenbezug, Lücken an Wänden)
 2. Unsichere Stellen der Stereomessung auf der Karte zeigen
+3. 30-m-Grundmodell auf Copernicus GLO-30 umstellen
+
+## Als Nächstes: Stadt und Bäume (Einzelheiten in `HANDOVER.md`)
+1. Echte Dächer, zuerst NRW (Gebäudemodelle LoD2), Test: Hagen
+2. Baumhöhenkarte von Meta (rund 1 m, weltweit) für Parks, Straßen und Wald
 
 ## Stereo, Genauigkeit gegen amtliche Höhen (mittlerer Fehler RMSE in m, 6,8 × 6,8 km)
 | Gebiet | ganz: 30-m-Modell | ganz: Stereo | über 55°: 30-m-Modell | über 55°: Stereo |
