@@ -1,0 +1,27 @@
+name: layerland
+
+services:
+  layerland:
+    build: .
+    image: layerland:local
+    container_name: layerland
+    restart: unless-stopped
+    init: true
+    ports:
+      # Kein Passwort: nur im Heimnetz nutzen, nicht im Router freigeben
+      - "0.0.0.0:${LAYERLAND_PORT:-8080}:8080"
+    volumes:
+      # Eigene Höhendaten bleiben auf dem Raspberry; muss dem Benutzer 1000 gehören
+      - ./server/daten:/app/server/daten
+    # Eine Stereomessung kann den Speicher füllen: dann zuerst diesen Container
+    # beenden, nicht Home Assistant (läuft auf den Kernen 0-1) oder OctoPrint
+    cpuset: "2-3"
+    oom_score_adj: 800
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging:
+      options:
+        max-size: "5m"
+        max-file: "3"
