@@ -1,0 +1,10 @@
+Hier kommen Höhendaten hinein.
+
+- GeoTIFF (.tif), .asc, .hgt oder .img, beliebiges Koordinatensystem
+- Viele Kacheln eines Gebiets in einen Unterordner legen, sie gelten dann als eine Quelle
+- Fehlt der Datei das Koordinatensystem oder soll ein Name angezeigt werden, eine
+  gleichnamige .json danebenlegen (bei Unterordnern: quelle.json im Ordner):
+
+  {"name": "Fitz Roy Pléiades", "lizenz": "CC BY-NC", "crs": "EPSG:32718", "aufloesung": 2}
+
+  Alle Angaben sind freiwillig.

@@ -1,0 +1,9 @@
+{
+ "name": "Base Torres (Stereo)",
+ "art": "stereo",
+ "lizenz": "enthält veränderte Copernicus-Sentinel-Daten und Copernicus DEM GLO-30",
+ "aufloesung": 10,
+ "bildpaare": 34,
+ "basis": 0.219,
+ "unsicher_prozent": 0.2
+}

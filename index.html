@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Layerland – 3D-Druck-Karten</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M16 2l12 7v14l-12 7L4 23V9z' fill='%23b8225c'/><path d='M8 21l6-9 4 5 2-3 4 7z' fill='white'/></svg>">
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<aside>
+  <header>
+    <h1>Layerland <small>Karten für den 3D-Druck</small></h1>
+    <div class="seg presets" role="group" aria-label="Kartenstil"><button type="button" data-preset="city">Stadt</button><button type="button" data-preset="overview">Region</button><button type="button" data-preset="mountain">Bergwelt</button></div>
+  </header>
+  <form id="settings" autocomplete="off">
+    <details open><summary>Ausschnitt</summary>
+      <div class="search"><input id="q" type="search" placeholder="Ort oder 47.42, 10.98" aria-label="Ort suchen"><button type="button" id="go">Suchen</button></div>
+      <ul id="results" hidden></ul>
+      <label class="row"><span>Breite in der Natur</span><span class="num"><input type="number" data-key="groundWidth" data-scale="1000" min="0.2" max="400" step="any"><i>km</i></span></label>
+      <label class="row"><span>Drehung</span><span class="num"><input type="number" data-key="rotation" min="-180" max="180" step="any"><i>°</i></span></label>
+      <button type="button" id="here" class="quiet">Ausschnitt in die Kartenmitte holen</button>
+    </details>
+    <details open id="tourBox"><summary>Tour einzeichnen</summary>
+      <label class="drop" id="drop"><input type="file" id="gpx" accept=".gpx,.kml,.kmz,.tcx,.geojson,.json" multiple><span>Tour laden: GPX, KML, TCX oder GeoJSON</span></label>
+      <p class="hint" id="tourHint">Zum Beispiel ein GPX-Export aus Komoot, Strava, Outdooractive oder Garmin. <button type="button" id="demo" class="link">Beispiel Base Torres laden</button></p>
+      <div id="tours"></div>
+      <div id="tourOpts">
+        <label class="row"><span>Linienbreite</span><span class="num"><input type="number" data-key="tourWidth" min="0.4" max="6" step="any"><i>mm</i></span></label>
+        <label class="row"><span>Höhe über Gelände</span><span class="num"><input type="number" data-key="tourRelief" min="-2" max="5" step="any"><i>mm</i></span></label>
+      </div>
+    </details>
+    <details open><summary>Druckart</summary>
+      <div class="seg shapes" role="radiogroup" aria-label="Druckart"><label><input type="radio" name="mono" value="0"><span>Mehrfarbig</span></label><label><input type="radio" name="mono" value="1"><span>Einfarbig</span></label></div>
+      <div id="monoOpts">
+        <p class="hint">Alles in einer Farbe. Jede Tour wird eine zweite Datei, die du in einer anderen Farbe druckst und von oben in den Schlitz der Karte steckst.</p>
+        <div class="row"><span>Farbe der Karte</span><input type="color" data-key="monoColor" aria-label="Farbe der Karte"></div>
+        <label class="row" id="fitRow"><span>Luft im Schlitz je Seite</span><span class="num"><input type="number" data-key="tourFit" min="0" max="0.6" step="any"><i>mm</i></span></label>
+      </div>
+    </details>
+    <details open><summary>Fliesen</summary>
+      <div class="seg shapes" role="radiogroup" aria-label="Form">
+        <label><input type="radio" name="shape" value="rect"><span>Rechteck</span></label>
+        <label><input type="radio" name="shape" value="hex"><span>Sechseck</span></label>
+        <label><input type="radio" name="shape" value="circle"><span>Rund</span></label>
+      </div>
+      <div class="row" data-hide="circle"><span>Anzahl</span><span class="pair"><input type="number" data-key="cols" min="1" max="12" step="1" aria-label="Spalten"><b>×</b><input type="number" data-key="rows" min="1" max="12" step="1" aria-label="Reihen"></span></div>
+      <div class="row"><span id="sizeLabel">Fliesengröße</span><span class="pair"><input type="number" data-key="tileW" data-scale="10" min="2" max="50" step="any" aria-label="Breite in cm"><b data-only="rect">×</b><input data-only="rect" type="number" data-key="tileH" data-scale="10" min="2" max="50" step="any" aria-label="Höhe in cm"><i>cm</i></span></div>
+      <label class="row"><span>Bodendicke</span><span class="num"><input type="number" data-key="base" min="1.6" max="30" step="any"><i>mm</i></span></label>
+      <label class="row" data-hide="circle"><span>Fuge zwischen Fliesen</span><span class="num"><input type="number" data-key="gap" min="0" max="5" step="any"><i>mm</i></span></label>
+    </details>
+    <details open><summary>Gelände</summary>
+      <label class="check"><input type="checkbox" data-key="terrain"><span>Gelände modellieren <small>aus = flache Grundplatte</small></span></label>
+      <div data-if="terrain">
+        <label class="stack"><span>Überhöhung (Z-Faktor) <output id="zOut"></output></span><input type="range" data-key="zMult" min="0.5" max="6" step="0.1"></label>
+        <label class="row"><span>Höhenquelle</span><select data-key="dem" id="dem"><option value="auto">beste verfügbare</option></select></label>
+        <p class="hint" id="demHint" aria-live="polite"></p>
+        <button type="button" id="sources" class="quiet">Quellen ansehen und wählen</button>
+        <label class="row"><span>Glättung</span><span class="num"><input type="number" data-key="smooth" min="0" max="10" step="any"><i>mm</i></span></label>
+        <label class="row"><span>Rasterweite</span><span class="num"><input type="number" data-key="resolution" min="0.25" max="3" step="any"><i>mm</i></span></label>
+        <label class="check"><input type="checkbox" data-key="clampSea"><span>Meeresgrund auf 0 m anheben</span></label>
+        <label class="check"><input type="checkbox" data-key="peaks"><span>Felsgipfel ergänzen <small>setzt fehlende Spitzen nach bekannten Gipfelhöhen auf</small></span></label>
+      </div>
+    </details>
+    <details id="own"><summary>Eigene Höhendaten</summary>
+      <div id="ownOff"><p class="hint">Dafür muss das Tool über den Layerland-Server laufen, zum Beispiel auf dem Raspberry Pi. Die Anleitung steht in der README.</p></div>
+      <div id="ownOn" hidden>
+        <label class="drop" id="demDrop"><input type="file" id="demFile" multiple accept=".tif,.tiff,.asc,.hgt,.img,.zip,.tgz,.gz,.tar"><span id="demDropText">GeoTIFF, ASC, HGT oder ZIP hierher ziehen oder auswählen</span></label>
+        <div id="ownList"></div>
+        <p class="hint" id="ownFolder"></p>
+        <button type="button" id="ownScan" class="quiet">Datenordner neu einlesen</button>
+      </div>
+      <p class="hint">Keine Datei zur Hand? In der Ansicht „Höhenquellen“ kannst du Berge aus Satellitenbildern messen lassen.</p>
+    </details>
+    <details open><summary>Ebenen und Farben</summary>
+      <div class="layers" id="layers"></div>
+      <p class="hint">Relief: + erhaben, − vertieft, 0 nur als Farbe sichtbar.</p>
+      <div id="treeOpts">
+        <label class="row"><span>Bäume im Wald</span><select data-key="trees"><option value="off">keine</option><option value="auto">nach Maßstab</option><option value="blobs">einzelne Kuppen</option><option value="rough">raue Oberfläche</option></select></label>
+        <div id="treeMore">
+          <p class="hint" id="treeHint"></p>
+          <label class="row"><span>Baumgröße</span><span class="num"><input type="number" data-key="treeSize" min="0.8" max="12" step="any"><i>mm</i></span></label>
+          <label class="row" id="treeDensityRow"><span>Baumdichte</span><select data-key="treeDensity"><option value="loose">locker</option><option value="medium">mittel</option><option value="dense">dicht</option></select></label>
+        </div>
+      </div>
+      <label class="row"><span>Gebäudehöhe</span><span class="num"><input type="number" data-key="buildingMult" min="0.2" max="10" step="any"><i>×</i></span></label>
+      <label class="row"><span>Straßendetail</span><select data-key="roadDetail"><option value="0">nach Maßstab</option><option value="2">nur Fernstraßen</option><option value="4">Hauptstraßen</option><option value="5">mit Wohnstraßen</option><option value="7">alles, auch Wege</option></select></label>
+      <label class="row"><span>Karte vereinfachen</span><select data-key="simplifyMap"><option value="auto">nach Maßstab</option><option value="on">an</option><option value="off">aus</option></select></label>
+      <p class="hint">Fasst kleine Häuser zu Blöcken und parallele Gleise zusammen, entfernt Splitterflächen. Automatisch ab 1 : 20.000.</p>
+      <label class="row"><span>Kartendaten</span><select data-key="source"><option value="overture">Overture (schnell)</option><option value="osm">OpenStreetMap live</option></select></label>
+      <label class="row"><span>Dicke der Farbschicht</span><span class="num"><input type="number" data-key="colorDepth" min="0.2" max="3" step="any"><i>mm</i></span></label>
+    </details>
+    <details open><summary>Sockel und Beschriftung</summary>
+      <p class="hint" id="plinthOff">Ein Sockel ist nur bei einer einzelnen Karte möglich. Dafür „Anzahl“ auf 1 × 1 stellen.</p>
+      <div id="plinthOpts">
+        <label class="row"><span>Art</span><select data-key="plinth"><option value="none">kein Sockel</option><option value="rim">breiter Rand</option><option value="flush">bündig mit Karte</option></select></label>
+        <p class="hint" data-plinth="rim">Untersetzer, die Schrift liegt oben auf dem Rand.</p>
+        <p class="hint" data-plinth="flush">Sockel in Kartengröße, die Schrift steht an der Seitenwand.</p>
+        <div data-plinth="rim flush">
+          <label class="row"><span>Name</span><input type="text" data-key="plinthTitle" maxlength="60" placeholder="z. B. Torres del Paine"></label>
+          <label class="row"><span>Zusatz</span><select data-key="plinthSub"><option value="coords">Koordinaten 47.42°</option><option value="dms">Koordinaten 47°25′</option><option value="text">eigener Text</option><option value="none">keiner</option></select></label>
+          <label class="row" id="plinthSubRow"><span>Eigener Text</span><input type="text" data-key="plinthSubText" maxlength="80"></label>
+          <label class="row" id="plinthPlaceRow"><span>Zusatz steht</span><select data-key="plinthPlace"><option value="below">unter dem Namen</option><option value="beside">neben dem Namen</option><option value="opposite">gegenüber</option></select></label>
+          <label class="row"><span>Kartenseite</span><select data-key="plinthSide"><option value="s">unten</option><option value="e">rechts</option><option value="n">oben</option><option value="w">links</option></select></label>
+          <label class="row"><span>Schriftart</span><select data-key="plinthFont"><option value="modern">Modern</option><option value="schmal">Schmal</option><option value="klassisch">Klassisch</option></select></label>
+          <label class="row"><span>Ausführung</span><select data-key="plinthStyle"><option value="raised">erhaben</option><option value="engraved">eingraviert</option><option value="inlay">zweifarbig, eben</option></select></label>
+          <label class="row"><span>Schrifthöhe höchstens</span><span class="num"><input type="number" data-key="plinthSize" min="2" max="40" step="any"><i>mm</i></span></label>
+          <label class="row"><span>Schrifttiefe</span><span class="num"><input type="number" data-key="plinthDepth" min="0.2" max="3" step="any"><i>mm</i></span></label>
+          <label class="row"><span>Sockelhöhe</span><span class="num"><input type="number" data-key="plinthHeight" min="2" max="60" step="any"><i>mm</i></span></label>
+          <label class="row" data-plinth="rim"><span>Randbreite</span><span class="num"><input type="number" data-key="plinthMargin" min="5" max="60" step="any"><i>mm</i></span></label>
+          <div class="row"><span>Farben Sockel und Schrift</span><span class="pair"><input type="color" data-key="plinthColor" aria-label="Farbe Sockel"><input type="color" data-key="plinthTextColor" aria-label="Farbe Schrift"></span></div>
+        </div>
+      </div>
+    </details>
+  </form>
+  <footer>
+    <dl id="facts"></dl>
+    <button type="button" id="build" class="primary">Modell berechnen</button>
+  </footer>
+</aside>
+<main>
+  <nav class="seg tabs" role="tablist"><button type="button" role="tab" id="tabMap" aria-selected="true">Karte</button><button type="button" role="tab" id="tabSrc" aria-selected="false">Höhenquellen</button><button type="button" role="tab" id="tab3d" aria-selected="false">3D-Vorschau</button></nav>
+  <div id="map"></div>
+  <section id="srcPanel" hidden aria-label="Höhenquellen">
+    <h2>Quellen für deinen Ausschnitt</h2>
+    <div id="srcList" role="radiogroup" aria-label="Höhenquelle"></div>
+    <div id="stereoBox">
+      <b>Neu messen aus Satellitenbildern</b>
+      <p id="stereoText" aria-live="polite"></p>
+      <progress id="stereoBar" max="1" hidden></progress>
+      <div class="exportrow"><button type="button" id="stereo">Geht das hier?</button><button type="button" id="stereoGo" class="primary" hidden>Messung starten</button><button type="button" id="stereoStop" hidden>Abbrechen</button></div>
+    </div>
+    <p class="legend" id="legend"></p>
+    <p class="hint">Feinere Daten gefunden, etwa ein Gletschermodell der <a href="https://doi.org/10.25577/313a-a978" target="_blank" rel="noopener">Pléiades-Sammlung</a>? Als Datei unter „Eigene Höhendaten“ hinzufügen, dann erscheint sie hier.</p>
+  </section>
+  <div id="view" hidden><p id="empty">Noch kein Modell. Ausschnitt auf der Karte wählen und „Modell berechnen“ drücken.</p></div>
+  <section id="export" hidden>
+    <p id="info"></p>
+    <p id="stale" hidden>Einstellungen wurden geändert. Für den Export neu berechnen.</p>
+    <div class="exportrow">
+      <select id="tile" aria-label="Fliese"></select>
+      <button type="button" class="primary" data-format="stl">STL herunterladen</button>
+      <button type="button" data-format="3mf">3MF mit Farben</button>
+      <button type="button" data-format="parts">STL je Farbe</button>
+    </div>
+  </section>
+  <div id="busy" hidden role="status"><span id="busyText"></span><progress id="bar" max="1"></progress><button type="button" id="cancel">Abbrechen</button></div>
+  <div id="error" hidden role="alert"><span></span><button type="button" aria-label="Meldung schließen">Schließen</button></div>
+</main>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

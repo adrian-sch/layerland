@@ -1,0 +1,159 @@
+import Module, { type ManifoldToplevel } from 'manifold-3d';
+import wasmUrl from 'manifold-3d/manifold.wasm?url&inline';
+import { Frame, layout } from './geo';
+import { extract, loadOsm } from './osm';
+import { generalize, shouldGeneralize } from './generalize';
+import { loadOverture, loadPeaks } from './overture';
+import { addPeaks, repairField, stretchPeaks } from './peaks';
+import { treeStyle } from './trees';
+import { hasPlinth, outerSize } from './plinth';
+import { parse, type Font } from 'opentype.js';
+import modern from './fonts/modern.ttf?url&inline';
+import schmal from './fonts/schmal.ttf?url&inline';
+import klassisch from './fonts/klassisch.ttf?url&inline';
+import { buildField } from './terrain';
+import decodeWebp, { init as initWebp } from '@jsquash/webp/decode';
+import webpUrl from '@jsquash/webp/codec/dec/webp_dec.wasm?url&inline';
+import { refine, type LocalSource, type Refined } from './dem';
+import { ModelBuilder, type Body } from './model';
+import { toStl, to3mf, ZipWriter } from './export';
+import type { Params } from './params';
+
+export type Format = 'stl' | 'parts' | '3mf';
+export interface Local { origin: string; sources: LocalSource[] }
+export type Request = ({ type: 'preview'; p: Params } | { type: 'export'; p: Params; format: Format; tile: string | null }) & { local: Local };
+export interface PreviewTile { name: string; cx: number; cy: number; width: number; height: number; bodies: Body[] }
+export type Response =
+  | { type: 'progress'; text: string; fraction: number }
+  | { type: 'preview-start'; n: number; minElev: number; maxElev: number; relief: number; notes: string[] }
+  | { type: 'preview-tile'; tile: PreviewTile }
+  | { type: 'done'; blob?: Blob; name?: string; notes?: string[] }
+  | { type: 'error'; message: string };
+
+const post = (m: Response, transfer: Transferable[] = []) => (self as unknown as Worker).postMessage(m, transfer);
+const progress = (text: string, fraction: number) => post({ type: 'progress', text, fraction });
+let wasm: Promise<ManifoldToplevel> | undefined;
+const getWasm = () => (wasm ??= (async () => {
+  const wasmBinary = await (await fetch(wasmUrl)).arrayBuffer();
+  const m = await (Module as unknown as (o: object) => Promise<ManifoldToplevel>)({ wasmBinary, locateFile: () => 'manifold.wasm' });
+  m.setup();
+  return m;
+})());
+
+const FONTS = { modern, schmal, klassisch }, fonts = new Map<string, Promise<Font>>();
+const getFont = (id: keyof typeof FONTS) => fonts.get(id) ?? fonts.set(id, fetch(FONTS[id] ?? modern).then(async (r) => parse(await r.arrayBuffer()))).get(id)!;
+
+const PREVIEW_CELLS = 500_000;
+const COPYRIGHT = `Kartendaten: © OpenStreetMap contributors, Overture Maps Foundation, Open Database License (ODbL), https://www.openstreetmap.org/copyright, https://docs.overturemaps.org/attribution/
+Höhendaten: Mapzen/AWS Terrain Tiles, u. a. SRTM, EU-DEM, GMTED, https://github.com/tilezen/joerd/blob/master/docs/attribution.md
+Bei Weitergabe oder Veröffentlichung diese Quellen bitte nennen.
+`;
+
+let webp: Promise<void> | undefined;
+const decode = async (b: ArrayBuffer) => {
+  await (webp ??= (async () => initWebp(await WebAssembly.compile(await (await fetch(webpUrl)).arrayBuffer())))());
+  return decodeWebp(b);
+};
+
+async function prepare(p: Params, step: number, local: Local, treeCells?: number) {
+  const w = await getWasm();
+  let dem: Refined = { notes: [], credits: [], fine: 0, measured: 0 };
+  const field = await buildField(p, step, (s, f) => progress(s, f * 0.1), async (g, z) => { dem = await refine(p, g, z, { decode, local: local.sources, origin: local.origin }, (s, f) => progress(s, 0.1 + f * 0.1)); });
+  const onLoad = (s: string, f: number) => progress(s, 0.2 + f * 0.25), notes: string[] = [...dem.notes];
+  let els;
+  if (p.source === 'osm') els = await loadOsm(p, onLoad);
+  else {
+    try { els = await loadOverture(p, onLoad); } catch (e) {
+      if (e instanceof RangeError) throw e; // Ausschnitt zu groß: hilft auch beim anderen Server nicht
+      console.warn('Overture', e);
+      notes.push('Overture war nicht erreichbar, die Daten stammen direkt von OpenStreetMap.');
+      els = await loadOsm(p, onLoad);
+    }
+  }
+  progress('Kartendaten aufbereiten', 0.45);
+  const simple = shouldGeneralize(p, new Frame(p).n);
+  let feat = extract(p, els, simple);
+  if (simple) feat = generalize(w, p, feat, (f) => progress('Karte vereinfachen', 0.45 + f * 0.05));
+  if (p.peaks && p.terrain && dem.fine < 0.95) { // genaue Daten brauchen keine nachgesetzten Gipfel
+    progress('Gipfel ergänzen', 0.5);
+    try {
+      const peaks = await loadPeaks(p);
+      if (!peaks) notes.push('Für die Gipfelergänzung ist der Ausschnitt zu groß.');
+      else {
+        if (repairField(p, field, peaks)) notes.push('Eine fehlerhafte Stelle in den Höhendaten wurde geglättet.');
+        const { added, skipped } = (dem.measured > 0.5 ? stretchPeaks : addPeaks)(p, field, peaks);
+        if (skipped.length) console.info('Gipfel ausgelassen', skipped);
+        if (added.length) notes.push(`${added.length} Gipfel ergänzt: ${added.slice(0, 3).map(([n, m]) => `${n} +${Math.round(m)} m`).join(', ')}${added.length > 3 ? ' u. a.' : ''}`.replace(/\.?$/, '.'));
+      }
+    } catch (e) { console.warn('Gipfel', e); notes.push('Gipfeldaten waren nicht erreichbar, das Gelände ist unverändert.'); }
+  }
+  feat.notes.push(...notes);
+  return { field, feat, dem, builder: new ModelBuilder(w, p, field, feat, hasPlinth(p) ? await getFont(p.plinthFont) : undefined, treeCells) };
+}
+
+async function preview(p: Params, local: Local) {
+  const L = layout(p);
+  const { field, feat, builder } = await prepare(p, Math.max(p.resolution, Math.sqrt((L.width * L.height) / PREVIEW_CELLS)), local, Math.max(60_000, 1_200_000 / L.tiles.length));
+  post({ type: 'preview-start', n: new Frame(p).n, minElev: field.minElev, maxElev: field.maxElev, relief: field.max, notes: feat.notes });
+  L.tiles.forEach((t, i) => {
+    progress(`Fliese ${t.name} modellieren (${i + 1}/${L.tiles.length})`, 0.5 + (0.5 * i) / L.tiles.length);
+    const bodies = builder.build(t, p.mono ? 'single' : 'color');
+    post({ type: 'preview-tile', tile: { name: t.name, cx: t.cx, cy: t.cy, ...(hasPlinth(p) ? { width: outerSize(p)[0], height: outerSize(p)[1] } : { width: t.bbox.x1 - t.bbox.x0, height: t.bbox.y1 - t.bbox.y0 }), bodies } },
+      bodies.flatMap((b) => [b.pos.buffer, b.tri.buffer] as Transferable[]));
+  });
+  const s = builder.plinthInfo, notes: string[] = [];
+  if (treeStyle(p)) notes.push(builder.treeCount ? (treeStyle(p) === 'rough' ? 'Wald mit rauem Kronendach.' : `${builder.treeCount.toLocaleString('de-DE')} Bäume gesetzt.`) : 'Im Ausschnitt ist kein Wald, der groß genug für Bäume ist.');
+  if (p.mono && builder.insert.height) {
+    const { height, pieces } = builder.insert;
+    notes.push(`Die Tour ist ein eigenes Teil zum Einsetzen, bis ${height.toLocaleString('de-DE', { maximumFractionDigits: 0 })} mm hoch${pieces > 1 ? `, in ${pieces} Stücken` : ''}.`);
+    if (height > p.tourWidth * 25) notes.push('Das ist für die Linienbreite recht hoch und wackelt beim Drucken. Breitere Linie oder kleinerer Z-Faktor hilft.');
+  }
+  if (s?.missing.length) notes.push(`Diese Zeichen kennt die Schrift nicht: ${s.missing.join(' ')}`);
+  if (s?.cap && s.cap < 3) notes.push(`Die Sockelschrift ist nur ${s.cap.toLocaleString('de-DE', { maximumFractionDigits: 1 })} mm hoch und druckt kaum lesbar. Kürzerer Text, mehr Rand oder mehr Höhe hilft.`);
+  post({ type: 'done', notes });
+}
+
+const slug = (s: string) => s.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'teil';
+
+async function exportTiles(p: Params, format: Format, only: string | null, local: Local) {
+  const { builder, dem } = await prepare(p, p.resolution, local);
+  const tiles = layout(p).tiles.filter((t) => !only || t.name === only);
+  const zip = new ZipWriter();
+  let paired = false;
+  for (const [i, t] of tiles.entries()) {
+    progress(`Fliese ${t.name} exportieren (${i + 1}/${tiles.length})`, 0.5 + (0.5 * i) / tiles.length);
+    const bodies = builder.build(t, format === 'stl' ? 'single' : 'color');
+    if (format === '3mf') {
+      const blob = to3mf(`Fliese ${t.name}`, bodies);
+      if (tiles.length === 1) return post({ type: 'done', blob, name: `karte_${t.name}.3mf` });
+      zip.add(`karte_${t.name}.3mf`, new Uint8Array(await blob.arrayBuffer()));
+    } else if (format === 'stl') {
+      if (bodies.length > 1) { // Karte und Einlegeteile, jedes liegt für sich auf dem Druckbett
+        const dir = tiles.length > 1 ? `${t.name}/` : '';
+        for (const b of bodies) {
+          if (b.id !== 'model') { let z = Infinity; for (let k = 2; k < b.pos.length; k += 3) z = Math.min(z, b.pos[k]); for (let k = 2; k < b.pos.length; k += 3) b.pos[k] -= z; }
+          zip.add(`${dir}${t.name}_${b.id === 'model' ? 'karte' : `${b.id}_${slug(b.name)}`}.stl`, toStl(b));
+        }
+        paired = true; continue;
+      }
+      const stl = toStl(bodies[0]);
+      if (tiles.length === 1) return post({ type: 'done', blob: new Blob([stl], { type: 'model/stl' }), name: `karte_${t.name}.stl` });
+      zip.add(`karte_${t.name}.stl`, stl);
+    } else {
+      for (const b of bodies) zip.add(`${t.name}/${t.name}_${b.id === 'base' ? 'gelaende' : slug(b.name)}${b.id.startsWith('tour') ? '-' + b.id : ''}.stl`, toStl(b));
+    }
+  }
+  zip.add('QUELLEN.txt', COPYRIGHT + (dem.credits.length ? `\nFeine Höhendaten in diesem Ausschnitt:\n${dem.credits.join('\n')}\n` : ''));
+  progress('ZIP abschließen', 1);
+  post({ type: 'done', blob: zip.finish(), name: paired ? 'karte_mit_tour.zip' : only ? `karte_${only}_farben.zip` : format === 'parts' ? 'karte_farben.zip' : `karte_${format}.zip` });
+}
+
+self.onmessage = async ({ data }: MessageEvent<Request>) => {
+  try {
+    if (data.type === 'preview') await preview(data.p, data.local); else await exportTiles(data.p, data.format, data.tile, data.local);
+  } catch (e) {
+    console.error(e);
+    const m = e instanceof Error ? e.message : String(e);
+    post({ type: 'error', message: /memory|allocation/i.test(m) ? 'Der Speicher reicht nicht aus. Gröbere Auflösung wählen oder Fliesen einzeln exportieren.' : m });
+  }
+};

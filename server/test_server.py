@@ -1,0 +1,142 @@
+"""Prüft den Server mit künstlichen Höhendaten:  python test_server.py"""
+import io, json, tempfile, threading, time, unittest, urllib.error, urllib.request, zipfile
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+import numpy as np
+import rasterio
+from rasterio.transform import from_origin
+from rasterio.warp import transform
+
+import server
+
+# Schiefe Ebene in EPSG:3857: Höhe = 1000 + X-Anteil/10 + Y-Anteil/20, damit jede Projektion prüfbar ist
+X0, Y0 = 830000., 6680000.
+f = lambda X, Y: 1000 + (X - X0) / 10 + (Y - Y0) / 20
+
+
+def tif(path, epsg, res, n=300, shift=(0, 0), crs=True, nodata=-9999, hole=False, dtype='float32'):
+    (x,), (y,) = transform('EPSG:3857', f'EPSG:{epsg}', [X0 + shift[0]], [Y0 + shift[1]])
+    T = from_origin(x, y + n * res, res, res)
+    c, r = np.meshgrid(np.arange(n) + .5, np.arange(n) + .5); E, N = server.mul(T, (c, r))
+    X, Y = transform(f'EPSG:{epsg}', 'EPSG:3857', E.ravel(), N.ravel())
+    a = f(np.array(X), np.array(Y)).reshape(n, n).astype(dtype)
+    if hole: a[:n // 2, :n // 2] = nodata
+    with rasterio.open(path, 'w', driver='GTiff', width=n, height=n, count=1, dtype=dtype, transform=T, nodata=nodata, crs=f'EPSG:{epsg}' if crs else None) as d: d.write(a, 1)
+
+
+class T(unittest.TestCase):
+    @classmethod
+    def setUpClass(c):
+        c.tmp = tempfile.TemporaryDirectory(); r = Path(c.tmp.name); c.root = r / 'daten'; c.root.mkdir()
+        tif(c.root / 'utm.tif', 25832, 5); tif(c.root / 'geo.tif', 4326, 5e-5); tif(c.root / 'loch.tif', 32632, 5, hole=True)
+        tif(c.root / 'ohne.tif', 25832, 5, crs=False); tif(c.root / 'mit.tif', 25832, 5, crs=False)
+        (c.root / 'mit.json').write_text('{"crs":"EPSG:25832","name":"Mit Beiblatt","lizenz":"CC-BY"}')
+        (c.root / 'kaputt.tif').write_bytes(b'II*\0murks'); (c.root / 'liesmich.txt').write_text('x')
+        (c.root / 'kacheln').mkdir(); tif(c.root / 'kacheln/a.tif', 25832, 5, 100); tif(c.root / 'kacheln/b.tif', 25832, 5, 100, (800, 0))
+        (r / 'seite.html').write_text('<p>Tool</p>'); (r / 'geheim.tif').write_bytes(b'geheim')
+        # Attrappe statt echter Messung: der Name bestimmt den Ausgang
+        (r / 'attrappe.py').write_text('''import sys, time
+name = sys.argv[-3]
+print("@0.500 Höhen messen", flush=True)
+if "lang" in name: time.sleep(30)
+if "eine Bahn" in name: print("Nur eine Umlaufbahn."); sys.exit(1)
+if "Absturz" in name: raise ValueError("kaputt")
+print("fertig " + name)
+''', 'utf-8')
+        c.m = server.Messung(c.root, r / 'attrappe.py'); c.m.bereit = True
+        c.b = server.Bestand(c.root); c.s = ThreadingHTTPServer(('127.0.0.1', 0), server.handler(c.b, r / 'seite.html', c.m))
+        threading.Thread(target=c.s.serve_forever, daemon=True).start(); c.url = f'http://127.0.0.1:{c.s.server_port}'
+
+    @classmethod
+    def tearDownClass(c): c.s.shutdown(); c.s.server_close(); c.tmp.cleanup()
+
+    def get(self, p):
+        try:
+            with urllib.request.urlopen(self.url + p) as r: return r.status, r.read()
+        except urllib.error.HTTPError as e: return e.code, e.read()
+
+    def put(self, name, data, **h):
+        q = urllib.request.Request(self.url + '/api/upload/' + name, data=data, method='PUT', headers=h)
+        try:
+            with urllib.request.urlopen(q) as r: return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e: return e.code, json.loads(e.read())
+
+    def sources(self): return {s['file']: s for s in json.loads(self.get('/api/sources')[1])['sources']}
+
+    def cut(self, ident, x0, y0, x1, y1, n=50):
+        c, b = self.get(f'/api/dem/{ident}?x0={x0}&y0={y0}&x1={x1}&y1={y1}&w={n}&h={n}'); self.assertEqual(c, 200, b)
+        a = np.frombuffer(b, '<f4').reshape(n, n); s = (x1 - x0) / n, (y1 - y0) / n
+        X, Y = np.meshgrid(x0 + (np.arange(n) + .5) * s[0], y1 - (np.arange(n) + .5) * s[1]); return a, f(X, Y)
+
+    def test_liste(self):
+        s = self.sources()
+        self.assertNotIn('liesmich.txt', s); self.assertNotIn('bbox', s['kaputt.tif']); self.assertIn('nicht lesbar', s['kaputt.tif']['errors'][0])
+        self.assertIn('Koordinatensystem', s['ohne.tif']['errors'][0]); self.assertEqual((s['mit.tif']['name'], s['mit.tif']['license']), ('Mit Beiblatt', 'CC-BY'))
+        self.assertEqual(s['kacheln']['files'], 2); self.assertAlmostEqual(s['utm.tif']['resolution'], 5, 2); self.assertAlmostEqual(s['geo.tif']['resolution'], 5.57, 1)
+
+    def test_hoehen(self):
+        for n in ('utm.tif', 'geo.tif', 'mit.tif'):
+            a, w = self.cut(self.sources()[n]['id'], X0 + 300, Y0 + 300, X0 + 900, Y0 + 900)
+            self.assertTrue(np.isfinite(a).all(), n); self.assertLess(np.abs(a - w).max(), .6, n)
+
+    def test_verkleinert(self):
+        a, w = self.cut(self.sources()['utm.tif']['id'], X0 - 2000, Y0 - 2000, X0 + 5000, Y0 + 5000, 40); ok = np.isfinite(a)
+        self.assertTrue(.05 < ok.mean() < .3, ok.mean()); self.assertLess(np.median(np.abs(a - w)[ok]), 3)
+
+    def test_loch(self):
+        a, w = self.cut(self.sources()['loch.tif']['id'], X0 + 100, Y0 + 100, X0 + 2200, Y0 + 2200); ok = np.isfinite(a)
+        self.assertTrue(.6 < ok.mean() < .85, ok.mean()); d = np.abs(a - w)[ok]
+        self.assertLess(np.percentile(d, 95), .6); self.assertLess(d.max(), 5)  # am Lochrand zählt ein halber Bildpunkt
+
+    def test_kacheln(self):
+        a, w = self.cut(self.sources()['kacheln']['id'], X0 + 100, Y0 + 100, X0 + 1500, Y0 + 700); ok = np.isfinite(a)
+        self.assertGreater(ok.mean(), .97); self.assertLess(np.abs(a - w)[ok].max(), 1)
+
+    def test_schutz(self):
+        for p in ('/../geheim.tif', '/daten/utm.tif', '/api/dem/../../geheim.tif', '/%2e%2e/geheim.tif', '/api/x'):
+            c, b = self.get(p); self.assertEqual(c, 404, p); self.assertNotIn(b'geheim', b)
+        i = self.sources()['utm.tif']['id']
+        for q in ('', '?x0=0&y0=0&x1=1&y1=1&w=99999&h=9', '?x0=nan&y0=0&x1=1&y1=1&w=9&h=9', '?x0=2&y0=0&x1=1&y1=1&w=9&h=9'): self.assertEqual(self.get(f'/api/dem/{i}{q}')[0], 400, q)
+        self.assertEqual(self.get('/api/dem/0123456789?x0=0&y0=0&x1=1&y1=1&w=9&h=9')[0], 400); self.assertEqual(self.get('/')[0], 200)
+
+    def stereo(self, method='GET', body=None, **h):
+        q = urllib.request.Request(self.url + '/api/stereo', data=None if body is None else json.dumps(body).encode(), method=method, headers=h)
+        try:
+            with urllib.request.urlopen(q) as r: return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e: return e.code, json.loads(e.read())
+
+    def warte(self, state):
+        for _ in range(100):
+            j = self.stereo()[1]['job']
+            if j['state'] != 'running' or state == 'running' and j['progress'] > 0: break
+            time.sleep(.05)
+        self.assertEqual(j['state'], state, j); return j
+
+    def test_messung(self):
+        self.m.bereit = True; ort = dict(lat=-50.9, lon=-73., km=5)
+        self.assertEqual(self.stereo('PUT', dict(ort, name='Fitz & Co; rm'))[0], 201); self.assertEqual(self.warte('done')['text'], 'fertig Fitz Co rm')
+        self.stereo('PUT', dict(ort, name='../../x, -49.2')); self.assertEqual(self.warte('done')['text'], 'fertig .. .. x, -49.2')
+        self.stereo('PUT', dict(ort, name='eine Bahn')); self.assertEqual(self.warte('failed')['text'], 'Nur eine Umlaufbahn.')
+        self.stereo('PUT', dict(ort, name='Absturz')); self.assertIn('Protokoll', self.warte('failed')['text'])
+        self.stereo('PUT', dict(ort, name='--daten=x')); self.assertEqual(self.warte('done')['text'], 'fertig daten x')
+        (self.root / 'Berg_stereo.tif').write_bytes(b''); self.stereo('PUT', dict(ort, name='Berg')); self.assertEqual(self.warte('done')['text'], 'fertig Berg 2'); (self.root / 'Berg_stereo.tif').unlink()
+        self.stereo('PUT', dict(ort, name='lang')); self.assertEqual(self.warte('running')['progress'], .5)
+        self.assertEqual(self.stereo('PUT', dict(ort, name='zweite'))[0], 400); self.assertEqual(self.stereo('DELETE')[1]['job']['state'], 'cancelled'); self.m.proc.wait(5)
+        for q in (dict(ort, km=50, name='x'), dict(ort, lat='x', name='x'), dict(name='x'), []): self.assertEqual(self.stereo('PUT', q)[0], 400, q)
+        self.assertEqual(self.stereo('PUT', dict(ort, name='x'), Origin='http://boese.example')[0], 400); self.assertEqual(self.stereo('DELETE', Origin='http://boese.example')[0], 400)
+        self.m.bereit = False; self.assertIn('nicht installiert', self.stereo('PUT', dict(ort, name='x'))[1]['error'])
+
+    def test_hochladen(self):
+        data = (self.root / 'utm.tif').read_bytes()
+        self.assertEqual(self.put('neu.tif', data)[0], 201); self.assertIn('neu.tif', self.sources())
+        self.assertEqual(self.put('neu.tif', data)[0], 400)
+        self.assertEqual(self.put('b%C3%B6se.exe', b'x')[0], 400); self.assertEqual(self.put('fremd.tif', data, Origin='http://boese.example')[0], 400); self.assertFalse((self.root / 'fremd.tif').exists())
+        self.assertEqual(self.put('..%2F..%2Fraus.tif', data)[0], 201); self.assertTrue((self.root / 'raus.tif').exists()); self.assertFalse((self.root.parent / 'raus.tif').exists())
+        z = io.BytesIO()
+        with zipfile.ZipFile(z, 'w') as q: q.writestr('../../a/hang.tif', data); q.writestr('info.txt', 'x')
+        self.assertEqual(self.put('paket.zip', z.getvalue())[0], 201); self.assertEqual([p.name for p in (self.root / 'paket').iterdir()], ['hang.tif'])
+        self.assertEqual(self.put('murks.zip', b'kein zip')[0], 400); self.assertFalse([p for p in self.root.iterdir() if p.name.startswith('.upload')])
+
+
+if __name__ == '__main__': unittest.main()

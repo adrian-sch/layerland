@@ -1,0 +1,9 @@
+{
+ "name": "Fitz Roy (Stereo)",
+ "art": "stereo",
+ "lizenz": "enthält veränderte Copernicus-Sentinel-Daten und Copernicus DEM GLO-30",
+ "aufloesung": 10,
+ "bildpaare": 36,
+ "basis": 0.248,
+ "unsicher_prozent": 0.4
+}
