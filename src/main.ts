@@ -26,6 +26,7 @@ function restore(): Params {
   return d;
 }
 let p = restore();
+let own: LocalSource[] | null = null; // Höhendaten des Layerland-Servers; null = läuft ohne Server
 let view: 'map' | 'sources' | '3d' = 'map';
 let shown = ''; // Geometrie-Schlüssel des zuletzt berechneten Modells
 
@@ -54,25 +55,29 @@ function sync(structure: boolean) {
   $$('[data-if]').forEach((e) => { e.hidden = !p[e.dataset.if as keyof Params]; });
   const trees = treeStyle(p);
   $('#treeOpts').hidden = !p.layers.forest.on; $('#treeMore').hidden = !trees; $('#treeDensityRow').hidden = trees !== 'blobs';
-  $('#treeHint').textContent = p.trees === 'auto' ? `Bei diesem Maßstab: ${trees === 'rough' ? 'raue Oberfläche' : 'einzelne Kuppen'}. Umschlag bei 1 : ${de(ROUGH_FROM)}.` : 'Vereinfacht und größer als in Wirklichkeit, damit sie druckbar sind.';
+  const treeText = p.treeSource === 'forest' ? 'Zufällig verteilt auf den Waldflächen der Karte.' : own ? 'Standort und Höhe aus einer Satellitenkarte (Meta/WRI), auch in Parks und an Straßen.' : 'Gemessene Bäume brauchen den Layerland-Server. Ohne ihn stehen sie geschätzt auf den Waldflächen.';
+  $('#treeHint').textContent = p.trees === 'auto' ? `Bei diesem Maßstab: ${trees === 'rough' ? 'Kronendach' : 'einzelne Bäume'}, Wechsel bei 1 : ${de(ROUGH_FROM)}. ${treeText}` : treeText;
+  $('#markRow').hidden = $('#roofRow').hidden = $('#roofHint').hidden = !p.layers.building.on;
+  $('#roofHint').textContent = p.roofs === 'data' ? 'Dachformen, soweit sie in den Kartendaten stehen, sonst flach.' : p.roofs === 'guess' ? 'Kleine, rechteckige Häuser ohne Dachangabe bekommen ein angenommenes Satteldach.' : 'Alle Gebäude bekommen ein ebenes Dach.';
+  $('#fineHint').textContent = `Druckbar sind Wände ab ${de(2 * p.nozzle, 2)} mm und Linien ab ${de(1.1 * p.nozzle, 2)} mm. ${p.fine === 'thicken' ? 'Schmalere Teile werden verbreitert, winzige Restflächen entfallen.' : 'Schmalere Teile werden nach dem Berechnen gemeldet.'}`;
   const single = layout(p).tiles.length === 1;
   $('#plinthOff').hidden = single; $('#plinthOpts').hidden = !single;
   $$('[data-plinth]').forEach((e) => { e.hidden = !e.dataset.plinth!.split(' ').includes(p.plinth); });
   $('#plinthSubRow').hidden = p.plinthSub !== 'text'; $('#plinthPlaceRow').hidden = p.plinthSub === 'none';
-  $('#sizeLabel').textContent = p.shape === 'hex' ? 'Schlüsselweite' : p.shape === 'circle' ? 'Durchmesser' : 'Fliesengröße';
+  $('#sizeLabel').textContent = p.shape === 'hex' ? 'Breite, Kante zu Kante' : p.shape === 'circle' ? 'Durchmesser' : 'Kachelgröße';
   $('#zOut').textContent = de(p.zMult, 1) + ' ×';
   $('#tourOpts').hidden = !p.tours.length; $('#tourHint').hidden = !!p.tours.length;
   $$<HTMLInputElement>('[name=mono]').forEach((r) => { r.checked = (r.value === '1') === p.mono; });
   $('#monoOpts').hidden = !p.mono; $('#fitRow').hidden = !p.tours.length;
   $('#layers').classList.toggle('mono', p.mono);
   $$('[data-format="3mf"], [data-format=parts]').forEach((b) => { b.hidden = p.mono; });
-  $('[data-format=stl]').textContent = p.mono && p.tours.some((t) => t.on) ? 'Karte und Tour herunterladen (STL)' : 'STL herunterladen';
+  $('[data-format=stl]').textContent = p.mono && p.tours.some((t) => t.on) ? 'Karte und Strecke herunterladen (STL)' : 'STL herunterladen';
   if (structure) { drawLayers(); drawTours(); }
   const L = layout(p), n = new Frame(p).n, [ow, oh] = outerSize(p);
   $('#facts').innerHTML = [
     ['Maßstab', `1 : ${de(Math.round(n / 10 ** Math.max(0, Math.floor(Math.log10(n)) - 2)) * 10 ** Math.max(0, Math.floor(Math.log10(n)) - 2))}`],
     ['Fläche', `${de((L.width * n) / 1e6, 1)} × ${de((L.height * n) / 1e6, 1)} km`],
-    ['Gesamtmodell', `${de(ow / 10, 1)} × ${de(oh / 10, 1)} cm, ${hasPlinth(p) ? 'mit Sockel' : `${L.tiles.length} ${L.tiles.length === 1 ? 'Fliese' : 'Fliesen'}`}`],
+    ['Gesamtmodell', `${de(ow / 10, 1)} × ${de(oh / 10, 1)} cm, ${hasPlinth(p) ? 'mit Sockel' : `${L.tiles.length} ${L.tiles.length === 1 ? 'Kachel' : 'Kacheln'}`}`],
   ].map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('');
   map.update(p); demHint(); if (view === 'sources') drawStereo();
   const stale = !!shown && shown !== geometryKey(p);
@@ -88,7 +93,7 @@ const make = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTML
 
 function drawLayers() {
   const swatch = (name: string, color: string, on: (c: string) => void) => make('input', { type: 'color', value: color, title: `Farbe: ${name}`, ariaLabel: `Farbe: ${name}`, oninput: (e) => on((e.target as HTMLInputElement).value) });
-  const base = make('div', { className: 'layer' }, make('span'), swatch('Grundfläche', p.baseColor, (c) => { set({ baseColor: c }); preview?.setColor('base', c); }), make('span', { className: 'name', textContent: 'Grundfläche' }));
+  const base = make('div', { className: 'layer' }, make('span'), swatch('Gelände', p.baseColor, (c) => { set({ baseColor: c }); preview?.setColor('base', c); }), make('span', { className: 'name', textContent: 'Gelände' }));
   $('#layers').replaceChildren(base, ...LAYERS.map((l) => {
     const s = p.layers[l.id], change = (c: object) => set({ layers: { ...p.layers, [l.id]: { ...p.layers[l.id], ...c } } });
     const row = make('div', { className: 'layer' + (s.on ? '' : ' off') });
@@ -98,7 +103,7 @@ function drawLayers() {
       swatch(l.name, s.color, (color) => { change({ color }); preview?.setColor(l.id, color); }),
       make('label', { className: 'name', textContent: l.name, htmlFor: id }),
     );
-    if (l.id !== 'building') row.append(make('span', { className: 'n' }, make('input', { type: 'number', min: '-3', max: '5', step: 'any', value: String(s.relief), ariaLabel: `Relief ${l.name} in mm`, onchange: (e) => { const v = (e.target as HTMLInputElement); if (v.value && v.checkValidity()) change({ relief: v.valueAsNumber }); else v.value = String(p.layers[l.id].relief); } }), make('i', { textContent: 'mm' })));
+    if (l.id !== 'building') row.append(make('span', { className: 'n' }, make('input', { type: 'number', min: '-3', max: '5', step: 'any', value: String(s.relief), ariaLabel: `Höhe ${l.name} in mm`, onchange: (e) => { const v = (e.target as HTMLInputElement); if (v.value && v.checkValidity()) change({ relief: v.valueAsNumber }); else v.value = String(p.layers[l.id].relief); } }), make('i', { textContent: 'mm' })));
     return row;
   }));
 }
@@ -112,11 +117,11 @@ function drawTours() {
       if (p.tours[i].on) preview?.setColor(`tour${p.tours.slice(0, i + 1).filter((x) => x.on).length}`, color);
     } }),
     make('span', { className: 'name', textContent: t.name, title: t.name }),
-    make('span', { className: 'n' }, make('button', { type: 'button', textContent: 'Zeigen', title: 'Ausschnitt auf die Tour legen', onclick: () => frameTour(i) }), make('button', { type: 'button', textContent: 'Löschen', ariaLabel: `${t.name} löschen`, onclick: () => set({ tours: p.tours.filter((_, k) => k !== i) }, true) })),
+    make('span', { className: 'n' }, make('button', { type: 'button', textContent: 'Zeigen', title: 'Ausschnitt auf die Strecke legen', onclick: () => frameTour(i) }), make('button', { type: 'button', textContent: 'Löschen', ariaLabel: `${t.name} löschen`, onclick: () => set({ tours: p.tours.filter((_, k) => k !== i) }, true) })),
   )));
 }
 
-/** Legt den Ausschnitt mit etwas Rand um die Tour, Fliesenraster und Drehung bleiben. */
+/** Legt den Ausschnitt mit etwas Rand um die Tour, Kachelraster und Drehung bleiben. */
 function frameTour(i: number) {
   const F = new Frame(p), L = layout(p), b = bboxOf(p.tours[i].segments.flat().map(([x, y]) => F.toModel(x, y)));
   const [lon, lat] = F.toLonLat((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);
@@ -139,7 +144,6 @@ async function addGpx(files: Iterable<File>) {
 }
 
 // --- Höhenquellen ----------------------------------------------------------
-let own: LocalSource[] | null = null;
 const DEM_FILE = /\.(tiff?|asc|hgt|img|zip|tgz|tar|gz)$/i;
 const meters = (v = 0) => `${de(v, v < 3 ? 1 : 0)} m`;
 function drawDem() {
@@ -159,7 +163,7 @@ function drawDem() {
 async function loadOwn() {
   own = await localSources();
   if (own) $('#ownFolder').textContent = own.length ? 'Dateien lassen sich auch direkt in den Datenordner des Servers kopieren.' : 'Noch keine Dateien. Du kannst sie auch direkt in den Datenordner des Servers kopieren.';
-  drawDem(); drawSources();
+  drawDem(); sync(false);
 }
 
 let availKey = '', availTimer = 0;
@@ -189,7 +193,7 @@ function drawSources() {
     : p.dem.startsWith('lokal:') ? (picked && overlaps(p, picked) ? `Aus eigener Datei: ${picked.name} (${meters(picked.resolution)}). Außerhalb gilt das 30-m-Modell.` : 'Die gewählte Datei deckt diesen Ausschnitt nicht ab.')
     : names.length ? `Hier verfügbar: ${names.join(', ')}.` : avail ? 'Hier gibt es nur das weltweite 30-m-Modell.' : availError ? 'Verfügbare Quellen ließen sich gerade nicht abfragen.' : '';
   if (view !== 'sources') return;
-  if (!p.terrain) { $('#srcList').replaceChildren(make('p', { className: 'hint', textContent: 'Das Gelände ist ausgeschaltet. Schalte links „Gelände modellieren“ ein, um eine Quelle zu wählen.' })); return; }
+  if (!p.terrain) { $('#srcList').replaceChildren(make('p', { className: 'hint', textContent: 'Das Gelände ist ausgeschaltet. Schalte links „Höhenrelief“ ein, um eine Quelle zu wählen.' })); return; }
   const row = (value: string, name: string, detail: string, color = '') => {
     const dot = make('i'); if (color) dot.style.background = color;
     return make('label', { className: 'src' }, make('input', { type: 'radio', name: 'demPick', value, checked: p.dem === value, onchange: () => set({ dem: value }) }), dot, make('span', { className: 'name', textContent: name }), make('small', { textContent: detail }));
@@ -241,7 +245,7 @@ function run(req: Job0, on: (m: Response) => void) {
     on(data);
   };
   w.w.onerror = (e) => { stop(); fail(e.message || 'Die Berechnung ist abgestürzt. Vermutlich reicht der Speicher nicht aus.'); };
-  w.w.postMessage({ ...req, local: { origin: location.origin, sources: own ?? [] } });
+  w.w.postMessage({ ...req, local: { origin: location.origin, sources: own ?? [], server: !!own } });
 }
 function idle() { if (worker) worker.busy = false; $('#busy').hidden = true; $<HTMLButtonElement>('#build').disabled = false; sync(false); }
 function stop() { worker?.w.terminate(); worker = null; idle(); }
@@ -258,12 +262,12 @@ function build() {
   run({ type: 'preview', p: q }, (m) => {
     if (m.type === 'preview-start') {
       const height = q.base + m.relief + plinthLift(q);
-      $('#info').textContent = [q.terrain ? `Gelände ${de(Math.round(m.minElev) || 0)} bis ${de(m.maxElev)} m ü. M. ergibt ${de(m.relief, 1)} mm Relief, höchster Geländepunkt ${de(height, 1)} mm.` : `Flache Grundplatte, ${de(q.base + plinthLift(q), 1)} mm.`, ...m.notes].join(' ');
+      $('#info').textContent = [q.terrain ? `Gelände ${de(Math.round(m.minElev) || 0)} bis ${de(m.maxElev)} m ü. M. ergibt ${de(m.relief, 1)} mm Relief, höchster Geländepunkt ${de(height, 1)} mm.` : `Ebene Grundplatte, ${de(q.base + plinthLift(q), 1)} mm.`, ...m.notes].join(' ');
     } else if (m.type === 'preview-tile') preview!.add(m.tile);
     else if (m.type === 'done') {
       shown = geometryKey(q);
       if (m.notes?.length) $('#info').textContent += ' ' + m.notes.join(' ');
-      $<HTMLSelectElement>('#tile').replaceChildren(...(L.tiles.length > 1 ? [new Option(`Alle ${L.tiles.length} Fliesen (ZIP)`, '')] : []), ...L.tiles.map((t) => new Option(`Fliese ${t.name}`, t.name)));
+      $<HTMLSelectElement>('#tile').replaceChildren(...(L.tiles.length > 1 ? [new Option(`Alle ${L.tiles.length} Kacheln (ZIP)`, '')] : []), ...L.tiles.map((t) => new Option(`Kachel ${t.name}`, t.name)));
       $('#export').hidden = false; sync(false);
     }
   });
@@ -341,7 +345,7 @@ $('#demo').onclick = () => void addGpx([new File([demoGpx], 'Mirador Base Torres
 $$('[data-preset]').forEach((b) => b.addEventListener('click', () => { 
   // Der gewählte Ort bleibt; nur Stil und Größe wechseln.
   const make = { city: cityPreset, overview: overviewPreset, mountain: mountainPreset }[b.dataset.preset as 'city']!;
-  set({ ...make(), lat: p.lat, lon: p.lon, source: p.source, tours: p.tours, tourWidth: p.tourWidth, tourRelief: p.tourRelief, tourFit: p.tourFit, mono: p.mono, monoColor: p.monoColor, dem: p.dem, ...Object.fromEntries(Object.entries(p).filter(([k]) => k.startsWith('plinth'))) }, true); toMap(); map.fit(); }));
+  set({ ...make(), lat: p.lat, lon: p.lon, source: p.source, tours: p.tours, tourWidth: p.tourWidth, tourRelief: p.tourRelief, tourFit: p.tourFit, mono: p.mono, monoColor: p.monoColor, dem: p.dem, nozzle: p.nozzle, fine: p.fine, roofs: p.roofs, landmarks: p.landmarks, bridges: p.bridges, treeSource: p.treeSource, ...Object.fromEntries(Object.entries(p).filter(([k]) => k.startsWith('plinth'))) }, true); toMap(); map.fit(); }));
 $$('[data-format]').forEach((b) => b.addEventListener('click', () => download(b.dataset.format as Format)));
 $('#here').onclick = () => { const c = map.map.getCenter(); toMap(); set({ lat: c.lat, lon: c.lng }); };
 $('#go').onclick = search;

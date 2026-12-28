@@ -1,6 +1,6 @@
 # Layerland
 
-Web-Tool für 3D-druckbare Karten von Städten und Bergwelten, aufgeteilt in Fliesen. Gerechnet wird im Browser. Ein kleiner Server (`server/`) ist nur für eigene Höhendaten und die Stereomessung nötig.
+Web-Tool für 3D-druckbare Karten von Städten und Bergwelten, aufgeteilt in Kacheln. Gerechnet wird im Browser. Ein kleiner Server (`server/`) ist nur für eigene Höhendaten und die Stereomessung nötig.
 
 ## Starten
 
@@ -15,16 +15,17 @@ Web-Tool für 3D-druckbare Karten von Städten und Bergwelten, aufgeteilt in Fli
 
 ## Ablauf
 
-1. Ort suchen, Vorlage „Stadt“, „Region“ oder „Bergwelt“ wählen (der Ort bleibt dabei erhalten), Rahmen ziehen (Eckpunkt = Größe).
-2. Form, Anzahl und Größe der Fliesen einstellen, zum Beispiel 4 × 6 zu 15 × 15 cm. „Rund“ ist immer eine einzelne Fliese, „Sechseck“ geht einzeln oder als Wabe.
-3. Gelände an oder aus, Z-Faktor, Ebenen, Farben, Touren.
-4. „Modell berechnen“, dann alle Fliesen oder eine einzelne exportieren.
+1. Ort suchen, Vorlage „Stadt“, „Region“ oder „Berge“ wählen (der Ort bleibt dabei erhalten), Rahmen auf der Karte einstellen: Mitte ziehen verschiebt, der Eckpunkt ändert die Größe, die Balken an den Seiten ändern nur Länge oder Breite der Kacheln (Maßstab und Gegenseite bleiben), der runde Griff dreht (mit Umschalttaste in 15°-Schritten).
+   `+` und `−` an den Seiten fügen Reihen und Spalten an oder nehmen sie weg. Dabei wächst der Ausschnitt, Maßstab und vorhandene Kacheln bleiben. Über das Feld „Anzahl“ wird dagegen derselbe Ausschnitt neu aufgeteilt.
+2. Form, Anzahl und Größe der Kacheln einstellen, zum Beispiel 4 × 6 zu 15 × 15 cm. „Rund“ ist immer eine einzelne Kachel, „Sechseck“ geht einzeln oder als Wabe.
+3. Höhenrelief an oder aus, Überhöhung, Karteninhalt, Farben, eigene Strecken.
+4. „Modell berechnen“, dann alle Kacheln oder eine einzelne exportieren.
 
 | Export | Inhalt | Zweck |
 |---|---|---|
-| STL | eine Datei je Fliese, ein Körper | einfarbiger Druck |
-| 3MF mit Farben | eine Datei je Fliese, ein Teil je Ebene | Mehrfarbdruck |
-| STL je Farbe | ein Ordner je Fliese, eine STL je Ebene, gleicher Ursprung | Slicer ohne 3MF-Farben |
+| STL | eine Datei je Kachel, ein Körper | einfarbiger Druck |
+| 3MF mit Farben | eine Datei je Kachel, ein Teil je Ebene | Mehrfarbdruck |
+| STL je Farbe | ein Ordner je Kachel, eine STL je Ebene, gleicher Ursprung | Slicer ohne 3MF-Farben |
 
 ## Kartendaten und Vereinfachung
 
@@ -34,7 +35,7 @@ Web-Tool für 3D-druckbare Karten von Städten und Bergwelten, aufgeteilt in Fli
 
 ## Felsgipfel ergänzen
 
-Freie Höhenmodelle verlieren schmale Felsnadeln (Fitz Roy: rund 600 m). Die Option hebt das Gelände an bekannten Gipfeln auf deren Höhe an (`src/peaks.ts`, Daten aus Overture/OpenStreetMap). Angaben, die nicht zum umliegenden Gelände passen, bleiben weg. In der Vorlage „Bergwelt“ ist sie an.
+Freie Höhenmodelle verlieren schmale Felsnadeln (Fitz Roy: rund 600 m). Die Option hebt das Gelände an bekannten Gipfeln auf deren Höhe an (`src/peaks.ts`, Daten aus Overture/OpenStreetMap). Angaben, die nicht zum umliegenden Gelände passen, bleiben weg. In der Vorlage „Berge“ ist sie an.
 
 In gemessenem Gelände (Auflösung bis 12 m) wird der vorhandene Turm gestreckt statt ein Kegel aufgesetzt. Zeigt das Gelände dort keinen Turm, gilt die Höhenangabe als falsch und bleibt weg.
 
@@ -49,44 +50,73 @@ In gemessenem Gelände (Auflösung bis 12 m) wird der vorhandene Turm gestreckt 
 
 ## Sockel und Beschriftung
 
-Nur bei einer einzelnen Karte (`src/plinth.ts`). „Breiter Rand“ ist ein Untersetzer mit Schrift obenauf, „bündig“ ein Sockel in Kartengröße mit Schrift an der Seitenwand. Name, Zusatz (Koordinaten oder eigener Text), Kartenseite, Schriftart, Größe, Tiefe und Farben sind einstellbar; die Schrift ist erhaben, eingraviert oder als ebene zweite Farbe eingelegt und wird bei Platzmangel verkleinert. In STL-Dateien wird die ebene Einlage zur Gravur.
+Nur bei einer einzelnen Karte (`src/plinth.ts`). „Breiter Rand“ ist ein Untersetzer mit Schrift obenauf, „bündig“ ein Sockel in Kartengröße mit Schrift an der Seitenwand. Titel, zweite Zeile (Koordinaten oder eigener Text), Seite, Schriftart, Größe, Tiefe und Farben sind einstellbar; die Schrift ist erhaben, eingraviert oder als ebene zweite Farbe eingelegt und wird bei Platzmangel verkleinert. In STL-Dateien wird die ebene Einlage zur Gravur.
 
 Schriften: Montserrat, Barlow Condensed, Zilla Slab (SIL Open Font License, Texte in `src/fonts`), auf lateinische Zeichen gekürzt.
 
+## Dächer
+
+„Dächer“ unter „Karteninhalt und Farben“ (`src/roofs.ts`):
+
+- **wie in der Karte** (Standard): Sattel-, Walm-, Pult-, Zeltdach, Kuppel und Ähnliches, soweit die Form in den Kartendaten steht. Fehlt die Dachhöhe oder die Firstrichtung, wird sie aus dem Grundriss abgeleitet. Wie viele Gebäude eine Form haben, schwankt stark: Hagen etwa 10 %, Freiburg 37 %, Gebäudeteile in Midtown Manhattan 86 %.
+- **Satteldächer ergänzen:** Kleine, rechteckige Häuser ohne Angabe bekommen zusätzlich ein Satteldach. Das ist geraten.
+- **alle flach**
+
+Bei vereinfachter Karte (ab 1 : 20.000) bleiben die Häuserblöcke flach.
+
+## Wahrzeichen
+
+„Wahrzeichen als 3D-Modell“ (`src/landmarks.ts`) holt freie Modelle aus dem [3D Model Repository](https://3dmr.eu), der Modellsammlung zu OpenStreetMap: weltweit rund 120, darunter Freiheitsstatue, Brandenburger Tor, Taj Mahal und Kolosseum.
+
+- Gedruckt wird die Oberfläche von oben, bis zum Boden gefüllt. Das ist immer geschlossen und braucht keine Stützen, Durchblicke wie Torbögen sind dafür zu.
+- Modelle, die einige Meter daneben stehen, rücken auf das Gebäude der Karte. Enthält die Karte das Bauwerk schon in vielen Teilen (Kölner Dom, Notre-Dame, Eiffelturm), gewinnt die Karte.
+- Lizenz je Modell CC0 oder CC BY 4.0, die Quelle steht in `QUELLEN.txt`. Die Freiheitsstatue stammt ursprünglich von Sketchfab („Free Standard“) und ist bei 3dmr als CC0 eingetragen: vor dem Weitergeben der Druckdatei prüfen.
+
+## Brücken
+
+Höhenmodelle enthalten keine Brücken, Straßen und Gleise liefen deshalb durchs Tal. „Brücken erhöht darstellen“ (`src/bridges.ts`) spannt die Fahrbahn zwischen den Widerlagern und füllt sie darunter massiv, ohne Bögen und ohne Stützen druckbar. Unter 0,5 mm Höhe im Druck bleibt es bei der Linie auf dem Gelände. Grenzen: Hochbrücken, deren Rampen im flachen Land beginnen (Köhlbrandbrücke), bleiben zu niedrig, weil ihre Höhe in den Daten fehlt. Liegen beide Enden außerhalb der Karte, bleibt die Brücke flach.
+
 ## Bäume
 
-„Bäume im Wald“ setzt vereinfachte Kronen auf Waldflächen (`src/trees.ts`): einzelne Kuppen oder, ab 1 : 25.000, eine raue Oberfläche. Größe und Dichte sind einstellbar. Die Kronen sind ein Höhenaufschlag im Raster des Waldes, haben also keine Überhänge; Lage und Größe sind zufällig, aber bei gleichen Einstellungen immer gleich. Grundlage sind Waldflächen der Karte, keine einzeln erfassten Bäume.
+„Bäume“ setzt vereinfachte Kronen: einzelne Bäume oder, ab 1 : 25.000, ein geschlossenes Kronendach. Größe und Dichte sind einstellbar. Die Kronen sind ein Höhenaufschlag im Raster, haben also keine Überhänge.
+
+- **Gemessen** (Standard, braucht den Server): Standort und Höhe aus der weltweiten Baumhöhenkarte von Meta und WRI, auch in Parks, Gärten und an Straßen (`src/canopy.ts`, Endpunkt `/api/baeume`). Der mittlere Fehler der Höhen liegt laut Herausgebern bei etwa 2,8 m. In dichtem Wald sind die einzelnen Kronen verteilt, nur ihre Höhe folgt der Karte.
+- **Geschätzt:** zufällig auf den Waldflächen der Karte verteilt (`src/trees.ts`), aber bei gleichen Einstellungen immer gleich. Springt auch ein, wenn der Server fehlt.
+
+## Feine Details
+
+Aus dem Düsendurchmesser („Düse des Druckers“, 0,4 mm) folgt, was druckbar ist: Wände ab zwei Bahnen (0,8 mm), Linien ab 1,1 Bahnen. Nach dem Berechnen meldet das Tool, wie viele Gebäude und welche Linien schmaler sind. Schmale Häuser, die an gleich hohe Nachbarn stoßen, zählen nicht. „Feine Details: verbreitern“ macht solche Teile druckbar breit und lässt winzige Restflächen weg.
 
 ## Farbkonzept
 
-Jede Ebene ist ein eigener, geschlossener Körper. Er liegt als Einlage in der Oberfläche (`Dicke der Farbschicht`), das Gelände bekommt eine passgenaue Tasche. Die Teile überlappen nicht, der Slicer kann also jedem ein Filament zuordnen.
+Jede Ebene ist ein eigener, geschlossener Körper. Er liegt als Einlage in der Oberfläche („Stärke der Farbschicht“), das Gelände bekommt eine passgenaue Tasche. Die Teile überlappen nicht, der Slicer kann also jedem ein Filament zuordnen.
 
-- **Vorrang:** Gebäude > Touren > Straßen > Bahn > Wasser > Gletscher > Fels > Sand > Wald > Wiese > Acker. Überlappende Flächen werden von der tieferen Ebene abgezogen. Straßen laufen deshalb als Brücken über Flüsse.
+- **Vorrang:** Gebäude > eigene Strecken > Rennstrecken > Straßen > Bahn > Straßenbahn > Seilbahnen > Flugpisten > Stege > Parkplätze > Wasser > Gletscher > Fels > Sand > Wald > Wiese > Acker. Überlappende Flächen werden von der tieferen Ebene abgezogen. Straßen laufen deshalb als Brücken über Flüsse.
 - **Relief** ist unabhängig von der Farbe: + erhaben, − vertieft, 0 nur Farbe. So bleibt dieselbe Karte auch einfarbig lesbar.
 - **Neue Ebene:** ein Eintrag in `src/layers.ts` (Abfrage, Erkennung, Farbe, Relief). Oberfläche, Vorschau und alle Exporte übernehmen ihn von selbst.
-- **Touren** (GPX, KML/KMZ, TCX, GeoJSON) sind dynamische Ebenen, jede Datei mit eigener Farbe.
-- **Einfarbig mit Einlege-Tour** (`mono`): Die Karte ist ein Körper, jede Tour ein zweites Teil. Der Schlitz ist senkrecht und hat einen ebenen Boden, das Teil druckt deshalb ohne Stützen und wird von oben eingesetzt. Enge Kehren verschmelzen, damit keine dünnen Wände stehen bleiben (`inserts` in `model.ts`).
+- **Eigene Strecken** (GPX, KML/KMZ, TCX, GeoJSON) sind dynamische Ebenen, jede Datei mit eigener Farbe.
+- **Einfarbig mit Einlege-Strecke** (`mono`): Die Karte ist ein Körper, jede Strecke ein zweites Teil. Der Schlitz ist senkrecht und hat einen ebenen Boden, das Teil druckt deshalb ohne Stützen und wird von oben eingesetzt. Enge Kehren verschmelzen, damit keine dünnen Wände stehen bleiben (`inserts` in `model.ts`).
 
 Sinnvolle nächste Schritte:
 
 1. **Farbgruppen:** mehrere Ebenen auf ein Filament legen, damit die Karte zu 4 Druckplätzen passt.
 2. **Höhenstufen:** Gelände nach Metern einfärben (Tal, Alm, Fels, Schnee), umgesetzt als Schnitt des Geländekörpers mit waagerechten Ebenen.
 3. **Slicer-Profile im 3MF:** Filamentnummern für Bambu Studio, Orca und Prusa vorbelegen.
-4. **Dachformen, Beschriftung, Magnet- oder Steckverbindungen** an der Unterseite.
+4. **Beschriftung, Magnet- oder Steckverbindungen** an der Unterseite.
 
 ## Grenzen
 
 - Ohne feinere Quelle haben die Höhendaten real etwa 30 m Auflösung. In Stadtmaßstäben zeigt das Gelände Hänge, aber keine Mauern oder Böschungen.
 - Kaputte Einzelpixel der Höhenkacheln (z. B. an Seeufern) filtert das Tool. Falsch gefüllte Datenlücken werden nur geglättet, wenn sie mindestens 300 m über den höchsten bekannten Gipfel ragen und „Felsgipfel ergänzen“ an ist.
 - Ergänzte Felsgipfel haben die richtige Lage und Höhe, aber eine vereinfachte Form. Ausschnitte über 160 Kacheln (grob 40 km) bekommen keine.
-- Gebäude haben flache Dächer. Fehlt die Höhe in OpenStreetMap, wird sie nach Gebäudetyp geschätzt. Ab 1:60.000 werden Gebäude weggelassen.
+- Dachformen gibt es nur, wo sie in den Kartendaten stehen; Gauben, Türmchen und Fassaden fehlen. Fehlt die Höhe in OpenStreetMap, wird sie nach Gebäudetyp geschätzt. Ab 1:60.000 werden Gebäude weggelassen.
 - Sehr große Ausschnitte lehnt das Tool ab, um die Datenserver und den Arbeitsspeicher nicht zu überlasten.
 - Körper, die sich nur an einer Kante berühren, trennt das Tool mit einer Kerbe von 0,04 mm, damit Slicer sie als geschlossen erkennen.
 
 ## Datenquellen
 
-© OpenStreetMap contributors, Overture Maps Foundation (ODbL) über Overture-Kacheln, Overpass, Nominatim und Photon (Komoot), Kartenbild OpenStreetMap/OpenTopoMap, Höhen aus den AWS Terrain Tiles. Bei Weitergabe die Quellen nennen; `QUELLEN.txt` liegt jedem ZIP bei.
+© OpenStreetMap contributors, Overture Maps Foundation (ODbL) über Overture-Kacheln, Overpass, Nominatim und Photon (Komoot), Rennstrecken über OpenFreeMap (© OpenMapTiles), Wahrzeichen aus dem 3D Model Repository, Kartenbild OpenStreetMap/OpenTopoMap, Höhen aus den AWS Terrain Tiles, Baumhöhen von Meta und World Resources Institute (CC BY 4.0, Bilder © 2016 Maxar). Bei Weitergabe die Quellen nennen; `QUELLEN.txt` liegt jedem ZIP bei.
 
 ## Aufbau
 
-`layers.ts` Ebenen · `geo.ts` Projektion und Fliesenraster · `terrain.ts` Höhen · `overture.ts` Kacheln laden und übersetzen · `osm.ts` Overpass-Abfrage und Aufbereitung · `generalize.ts` Vereinfachung · `gpx.ts` Touren · `peaks.ts` Gipfel · `trees.ts` Bäume · `plinth.ts` Sockel · `model.ts` Geometrie (manifold-3d) · `export.ts` STL/3MF/ZIP · `worker.ts` Hintergrundberechnung · `map.ts`, `preview.ts`, `main.ts` Oberfläche
+`layers.ts` Ebenen · `geo.ts` Projektion und Kachelraster · `terrain.ts` Höhen · `overture.ts` Kacheln laden und übersetzen · `osm.ts` Overpass-Abfrage und Aufbereitung · `generalize.ts` Vereinfachung · `gpx.ts` Touren · `peaks.ts` Gipfel · `trees.ts` geschätzte Bäume · `canopy.ts` gemessene Bäume · `roofs.ts` Dachformen · `landmarks.ts` Wahrzeichen · `bridges.ts` Brücken · `plinth.ts` Sockel · `model.ts` Geometrie (manifold-3d) · `export.ts` STL/3MF/ZIP · `worker.ts` Hintergrundberechnung · `map.ts`, `preview.ts`, `main.ts` Oberfläche

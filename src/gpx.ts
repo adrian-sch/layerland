@@ -9,7 +9,7 @@ export function parseTour(data: Uint8Array, file: string): Track {
   const fallback = file.replace(/\.[^.]+$/, '');
   if (data[0] === 0x50 && data[1] === 0x4b) { // KMZ ist ein ZIP mit einer KML-Datei
     const kml = Object.entries(unzipSync(data, { filter: (f) => /\.kml$/i.test(f.name) }))[0];
-    if (!kml) throw new Error('Die Datei enthält keine KML-Tour.');
+    if (!kml) throw new Error('Die Datei enthält keine KML-Strecke.');
     data = kml[1];
   }
   const text = strFromU8(data).replace(/^\uFEFF/, '');
@@ -28,13 +28,13 @@ function parseGeoJson(text: string, fallback: string): Track {
     walk(g.geometry); g.features?.forEach(walk); g.geometries?.forEach(walk);
   };
   try { walk(JSON.parse(text)); } catch { throw new Error('Die Datei ist kein gültiges GeoJSON.'); }
-  if (!segments.length) throw new Error('Die Datei enthält keine Tour.');
+  if (!segments.length) throw new Error('Die Datei enthält keine Strecke.');
   return { name: name || fallback, segments };
 }
 
 export function parseGpx(text: string, fallback: string): Track {
   const doc = new DOMParser().parseFromString(text, 'application/xml');
-  if (doc.querySelector('parsererror')) throw new Error('Die Datei ist beschädigt oder keine Tour (XML-Fehler).');
+  if (doc.querySelector('parsererror')) throw new Error('Die Datei ist beschädigt oder keine Strecke (XML-Fehler).');
   const all = (root: Document | Element, tag: string) => [...root.getElementsByTagNameNS('*', tag)];
   const num = (s?: string | null) => parseFloat(s ?? '');
   const points = (root: Element, tag: string) => all(root, tag).map((e): [number, number] => [num(e.getAttribute('lon')), num(e.getAttribute('lat'))]).filter(valid);
@@ -46,7 +46,7 @@ export function parseGpx(text: string, fallback: string): Track {
     // TCX: Trackpoints ohne Position (Pausen) fallen weg
     ...all(doc, 'Track').filter((t) => all(t, 'Trackpoint').length).map((t) => all(t, 'Trackpoint').map((q): [number, number] => [num(all(q, 'LongitudeDegrees')[0]?.textContent), num(all(q, 'LatitudeDegrees')[0]?.textContent)]).filter(valid)),
   ].filter((s) => s.length > 1);
-  if (!segments.length) throw new Error('Die Datei enthält keine Tour, nur einzelne Punkte oder gar nichts.');
+  if (!segments.length) throw new Error('Die Datei enthält keine Strecke, nur einzelne Punkte oder gar nichts.');
   const owner = all(doc, 'trk')[0] ?? all(doc, 'rte')[0] ?? all(doc, 'Placemark').find((q) => all(q, 'LineString').length || all(q, 'Track').length);
   const name = [...(owner?.children ?? [])].find((c) => c.localName === 'name')?.textContent?.trim();
   return { name: name || fallback, segments };

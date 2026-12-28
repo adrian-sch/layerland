@@ -36,7 +36,7 @@ def house(p,h,t):
     if e[1]<.8: p=p.buffer((.8-e[1])/2,join_style=2)
     return prism(p.simplify(.03),lo,top_)
 def cutslot(tr,tb,x0,y0):
-    """Einlegeteile mit ebener Unterseite: je Stück in der Fliese eine eigene Unterkante"""
+    """Einlegeteile mit ebener Unterseite: je Stück in der Kachel eine eigene Unterkante"""
     P=[];Q=[];info=[]
     rows=slice(int((y0+H)/S),int((y0+T+H)/S)+1);cols=slice(int((x0+H)/S),int((x0+T+H)/S)+1)
     z=trk[rows,cols]; ix=nd.distance_transform_edt(np.isnan(z),return_indices=True)[1] if np.isnan(z).any() else None

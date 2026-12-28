@@ -90,7 +90,7 @@ export function generalize(wasm: ManifoldToplevel, p: Params, f: Features, progr
     if (single.length) rest.push(keep(CrossSection.nonZero(single)));
     return rest.length ? keep(CrossSection.union(rest)) : null;
   };
-  const out: Features = { areas: { ...f.areas }, lines: { ...f.lines }, notes: f.notes };
+  const out: Features = { ...f, areas: { ...f.areas }, lines: { ...f.lines } };
   try {
     // --- Linien ---
     if (out.lines.rail) {

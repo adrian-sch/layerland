@@ -2,11 +2,14 @@ import Module, { type ManifoldToplevel } from 'manifold-3d';
 import wasmUrl from 'manifold-3d/manifold.wasm?url&inline';
 import { Frame, layout } from './geo';
 import { extract, loadOsm } from './osm';
+import { addLandmarks, creditOf, loadLandmarks } from './landmarks';
+import { buildDecks } from './bridges';
 import { generalize, shouldGeneralize } from './generalize';
-import { loadOverture, loadPeaks } from './overture';
+import { loadOverture, loadPeaks, loadRaceways, RACE_CREDIT } from './overture';
 import { addPeaks, repairField, stretchPeaks } from './peaks';
 import { treeStyle } from './trees';
 import { hasPlinth, outerSize } from './plinth';
+import { buildCanopy, CANOPY_CREDIT, loadCanopy, type Canopy } from './canopy';
 import { parse, type Font } from 'opentype.js';
 import modern from './fonts/modern.ttf?url&inline';
 import schmal from './fonts/schmal.ttf?url&inline';
@@ -20,7 +23,7 @@ import { toStl, to3mf, ZipWriter } from './export';
 import type { Params } from './params';
 
 export type Format = 'stl' | 'parts' | '3mf';
-export interface Local { origin: string; sources: LocalSource[] }
+export interface Local { origin: string; sources: LocalSource[]; /** Läuft das Tool über den Layerland-Server? */ server: boolean }
 export type Request = ({ type: 'preview'; p: Params } | { type: 'export'; p: Params; format: Format; tile: string | null }) & { local: Local };
 export interface PreviewTile { name: string; cx: number; cy: number; width: number; height: number; bodies: Body[] }
 export type Response =
@@ -63,7 +66,9 @@ async function prepare(p: Params, step: number, local: Local, treeCells?: number
   let els;
   if (p.source === 'osm') els = await loadOsm(p, onLoad);
   else {
-    try { els = await loadOverture(p, onLoad); } catch (e) {
+    // Rennstrecken nebenbei holen; ein Ausfall darf die Karte nicht verhindern
+    const race = p.layers.raceway?.on && new Frame(p).n < 200000 ? loadRaceways(p).catch((e) => { console.warn('Rennstrecken', e); notes.push('Rennstrecken fehlen: Die Quelle war gerade nicht erreichbar. Später noch einmal berechnen.'); return []; }) : Promise.resolve([]);
+    try { els = await loadOverture(p, onLoad); els.push(...await race); } catch (e) {
       if (e instanceof RangeError) throw e; // Ausschnitt zu groß: hilft auch beim anderen Server nicht
       console.warn('Overture', e);
       notes.push('Overture war nicht erreichbar, die Daten stammen direkt von OpenStreetMap.');
@@ -74,6 +79,14 @@ async function prepare(p: Params, step: number, local: Local, treeCells?: number
   const simple = shouldGeneralize(p, new Frame(p).n);
   let feat = extract(p, els, simple);
   if (simple) feat = generalize(w, p, feat, (f) => progress('Karte vereinfachen', 0.45 + f * 0.05));
+  if (feat.lines.raceway?.length) dem.credits.push(RACE_CREDIT);
+  if (p.landmarks && feat.areas.building) {
+    progress('Wahrzeichen laden', 0.5);
+    try {
+      const { areas, used } = addLandmarks(p, feat.areas.building, await loadLandmarks(p)); feat.areas.building = areas;
+      if (used.length) { notes.push(`Wahrzeichen als 3D-Modell: ${used.slice(0, 4).map((m) => m.title).join(', ')}${used.length > 4 ? ' u. a.' : ''}.`); dem.credits.push(...used.map(creditOf)); }
+    } catch (e) { console.warn('Wahrzeichen', e); notes.push('3D-Modelle für Wahrzeichen waren nicht erreichbar.'); }
+  }
   if (p.peaks && p.terrain && dem.fine < 0.95) { // genaue Daten brauchen keine nachgesetzten Gipfel
     progress('Gipfel ergänzen', 0.5);
     try {
@@ -87,8 +100,29 @@ async function prepare(p: Params, step: number, local: Local, treeCells?: number
       }
     } catch (e) { console.warn('Gipfel', e); notes.push('Gipfeldaten waren nicht erreichbar, das Gelände ist unverändert.'); }
   }
+  if (p.terrain) feat.decks = buildDecks(p, field, feat.spans ?? []);
+  let canopy: Canopy | null = null; const style = treeStyle(p);
+  if (style && p.treeSource === 'measured') {
+    if (!local.server) notes.push('Gemessene Bäume brauchen den Layerland-Server. Hier stehen geschätzte Bäume auf den Waldflächen.');
+    else {
+      progress('Baumhöhen laden', 0.5);
+      try {
+        canopy = buildCanopy(p, await loadCanopy(p, local.origin), style);
+        // Auch Bäume in Parks, Gärten und an Straßen; Waldflächen der Karte bleiben als Fläche erhalten
+        feat.areas.forest = [...(feat.areas.forest ?? []), ...canopy.areas]; dem.credits.push(CANOPY_CREDIT);
+      } catch (e) { console.warn('Bäume', e); notes.push(`Gemessene Baumhöhen fehlen: ${(e as Error).message} Hier stehen geschätzte Bäume auf den Waldflächen.`); }
+    }
+  }
   feat.notes.push(...notes);
-  return { field, feat, dem, builder: new ModelBuilder(w, p, field, feat, hasPlinth(p) ? await getFont(p.plinthFont) : undefined, treeCells) };
+  return { field, feat, dem, builder: new ModelBuilder(w, p, field, feat, hasPlinth(p) ? await getFont(p.plinthFont) : undefined, treeCells, canopy) };
+}
+
+/** Hinweis auf Teile, die für die Düse zu schmal sind */
+export function fineNote(p: Params, b: ModelBuilder): string {
+  const n = b.tooFine.buildings.size, lines = [...b.tooFine.lines], mm = (v: number) => v.toLocaleString('de-DE', { maximumFractionDigits: 2 });
+  const what = [...(n ? [`${n.toLocaleString('de-DE')} von ${b.built.size.toLocaleString('de-DE')} Gebäuden${n === 1 ? ' ist' : ' sind'} schmaler als ${mm(2 * p.nozzle)} mm`] : []), ...(lines.length ? [`Linien (${lines.join(', ')}) sind schmaler als ${mm(1.1 * p.nozzle)} mm`] : [])].join(', ');
+  if (!what) return '';
+  return p.fine === 'thicken' ? `Für die ${mm(p.nozzle)}-mm-Düse verbreitert: ${what}.` : `Zu fein für die ${mm(p.nozzle)}-mm-Düse: ${what}. Abhilfe: „Feine Details“ auf „verbreitern“ stellen, einen kleineren Ausschnitt oder größere Kacheln wählen.`;
 }
 
 async function preview(p: Params, local: Local) {
@@ -96,17 +130,18 @@ async function preview(p: Params, local: Local) {
   const { field, feat, builder } = await prepare(p, Math.max(p.resolution, Math.sqrt((L.width * L.height) / PREVIEW_CELLS)), local, Math.max(60_000, 1_200_000 / L.tiles.length));
   post({ type: 'preview-start', n: new Frame(p).n, minElev: field.minElev, maxElev: field.maxElev, relief: field.max, notes: feat.notes });
   L.tiles.forEach((t, i) => {
-    progress(`Fliese ${t.name} modellieren (${i + 1}/${L.tiles.length})`, 0.5 + (0.5 * i) / L.tiles.length);
+    progress(`Kachel ${t.name} berechnen (${i + 1}/${L.tiles.length})`, 0.5 + (0.5 * i) / L.tiles.length);
     const bodies = builder.build(t, p.mono ? 'single' : 'color');
     post({ type: 'preview-tile', tile: { name: t.name, cx: t.cx, cy: t.cy, ...(hasPlinth(p) ? { width: outerSize(p)[0], height: outerSize(p)[1] } : { width: t.bbox.x1 - t.bbox.x0, height: t.bbox.y1 - t.bbox.y0 }), bodies } },
       bodies.flatMap((b) => [b.pos.buffer, b.tri.buffer] as Transferable[]));
   });
-  const s = builder.plinthInfo, notes: string[] = [];
-  if (treeStyle(p)) notes.push(builder.treeCount ? (treeStyle(p) === 'rough' ? 'Wald mit rauem Kronendach.' : `${builder.treeCount.toLocaleString('de-DE')} Bäume gesetzt.`) : 'Im Ausschnitt ist kein Wald, der groß genug für Bäume ist.');
+  const s = builder.plinthInfo, notes: string[] = [], fine = fineNote(p, builder);
+  if (fine) notes.push(fine);
+  if (treeStyle(p)) notes.push(builder.treeCount ? (treeStyle(p) === 'rough' ? 'Wald als geschlossenes Kronendach.' : `${builder.treeCount.toLocaleString('de-DE')} Bäume gesetzt.`) : p.treeSource === 'measured' ? 'Im Ausschnitt stehen keine Bäume, die sich drucken ließen.' : 'Im Ausschnitt ist kein Wald, der groß genug für Bäume ist.');
   if (p.mono && builder.insert.height) {
     const { height, pieces } = builder.insert;
-    notes.push(`Die Tour ist ein eigenes Teil zum Einsetzen, bis ${height.toLocaleString('de-DE', { maximumFractionDigits: 0 })} mm hoch${pieces > 1 ? `, in ${pieces} Stücken` : ''}.`);
-    if (height > p.tourWidth * 25) notes.push('Das ist für die Linienbreite recht hoch und wackelt beim Drucken. Breitere Linie oder kleinerer Z-Faktor hilft.');
+    notes.push(`Die Strecke ist ein eigenes Teil zum Einsetzen, bis ${height.toLocaleString('de-DE', { maximumFractionDigits: 0 })} mm hoch${pieces > 1 ? `, in ${pieces} Stücken` : ''}.`);
+    if (height > p.tourWidth * 25) notes.push('Das ist für die Linienbreite recht hoch und wackelt beim Drucken. Breitere Linie oder geringere Überhöhung hilft.');
   }
   if (s?.missing.length) notes.push(`Diese Zeichen kennt die Schrift nicht: ${s.missing.join(' ')}`);
   if (s?.cap && s.cap < 3) notes.push(`Die Sockelschrift ist nur ${s.cap.toLocaleString('de-DE', { maximumFractionDigits: 1 })} mm hoch und druckt kaum lesbar. Kürzerer Text, mehr Rand oder mehr Höhe hilft.`);
@@ -121,10 +156,10 @@ async function exportTiles(p: Params, format: Format, only: string | null, local
   const zip = new ZipWriter();
   let paired = false;
   for (const [i, t] of tiles.entries()) {
-    progress(`Fliese ${t.name} exportieren (${i + 1}/${tiles.length})`, 0.5 + (0.5 * i) / tiles.length);
+    progress(`Kachel ${t.name} exportieren (${i + 1}/${tiles.length})`, 0.5 + (0.5 * i) / tiles.length);
     const bodies = builder.build(t, format === 'stl' ? 'single' : 'color');
     if (format === '3mf') {
-      const blob = to3mf(`Fliese ${t.name}`, bodies);
+      const blob = to3mf(`Kachel ${t.name}`, bodies);
       if (tiles.length === 1) return post({ type: 'done', blob, name: `karte_${t.name}.3mf` });
       zip.add(`karte_${t.name}.3mf`, new Uint8Array(await blob.arrayBuffer()));
     } else if (format === 'stl') {
@@ -143,7 +178,7 @@ async function exportTiles(p: Params, format: Format, only: string | null, local
       for (const b of bodies) zip.add(`${t.name}/${t.name}_${b.id === 'base' ? 'gelaende' : slug(b.name)}${b.id.startsWith('tour') ? '-' + b.id : ''}.stl`, toStl(b));
     }
   }
-  zip.add('QUELLEN.txt', COPYRIGHT + (dem.credits.length ? `\nFeine Höhendaten in diesem Ausschnitt:\n${dem.credits.join('\n')}\n` : ''));
+  zip.add('QUELLEN.txt', COPYRIGHT + (dem.credits.length ? `\nWeitere Daten in diesem Ausschnitt:\n${dem.credits.join('\n')}\n` : ''));
   progress('ZIP abschließen', 1);
   post({ type: 'done', blob: zip.finish(), name: paired ? 'karte_mit_tour.zip' : only ? `karte_${only}_farben.zip` : format === 'parts' ? 'karte_farben.zip' : `karte_${format}.zip` });
 }
@@ -154,6 +189,6 @@ self.onmessage = async ({ data }: MessageEvent<Request>) => {
   } catch (e) {
     console.error(e);
     const m = e instanceof Error ? e.message : String(e);
-    post({ type: 'error', message: /memory|allocation/i.test(m) ? 'Der Speicher reicht nicht aus. Gröbere Auflösung wählen oder Fliesen einzeln exportieren.' : m });
+    post({ type: 'error', message: /memory|allocation/i.test(m) ? 'Der Speicher reicht nicht aus. Gröbere Auflösung wählen oder Kacheln einzeln exportieren.' : m });
   }
 };

@@ -5,7 +5,7 @@ body { margin: 0; height: 100dvh; display: grid; grid-template-columns: 348px 1f
 aside { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
 header { padding: 14px 16px 12px; } .presets { display: flex; margin-top: 10px; } .presets button { flex: 1; }
 h1 { font-size: 18px; font-weight: 650; margin: 0; letter-spacing: -.01em; }
-form { flex: 1; overflow-y: auto; min-height: 0; border-top: 1px solid var(--line); }
+form { position: relative; flex: 1; overflow-y: auto; min-height: 0; border-top: 1px solid var(--line); }
 details { border-bottom: 1px solid var(--line); padding: 0 16px; }
 details[open] { padding-bottom: 14px; }
 summary { cursor: pointer; padding: 11px 0; font-weight: 600; }
@@ -67,3 +67,9 @@ h1 small { display: inline; font-weight: 400; margin-left: 5px; } h2 { font-size
 #stereoBox { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 9px; } #stereoBox b { font-weight: 600; } #stereoBox p { margin: 3px 0 8px; color: var(--muted); font-size: 12.5px; } #stereoBox progress { width: 100%; margin-bottom: 8px; accent-color: var(--accent); } #stereoBox button { padding: 5px 11px; }
 .link { background: none; border: 0; padding: 0; color: var(--accent-dark); text-decoration: underline; font: inherit; cursor: pointer; }
 .layers.mono input[type=color] { visibility: hidden; }
+
+.handle.turn { width: 24px; height: 24px; margin: 2px; cursor: grab; display: grid; place-items: center; } .handle.turn::before { content: "↻"; color: #fff; font: 700 14px/1 system-ui, sans-serif; } .handle.turn:active { cursor: grabbing; }
+.handle.edge { border-radius: 5px; border-width: 2px; } .handle.edge.v { width: 11px; height: 28px; margin: 0 8.5px; cursor: ew-resize; } .handle.edge.h { width: 28px; height: 11px; margin: 8.5px 0; cursor: ns-resize; }
+.turn-label { font-weight: 600; font-variant-numeric: tabular-nums; }
+.grow-icon { pointer-events: none; } .grow { display: flex; pointer-events: auto; width: 52px; height: 26px; border-radius: 13px; overflow: hidden; background: var(--field); border: 1px solid var(--accent); box-shadow: 0 1px 4px #0004; }
+.grow button { flex: 1; border: 0; border-radius: 0; padding: 0; background: none; color: var(--accent-dark); font: 700 16px/1 system-ui, sans-serif; } .grow button + button { border-left: 1px solid var(--line); } .grow button:hover:not(:disabled) { background: var(--accent); color: #fff; }

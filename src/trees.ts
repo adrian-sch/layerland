@@ -2,7 +2,7 @@ import { Frame, type Pt } from './geo';
 import type { Params } from './params';
 
 /**
- * Vereinfachte Bäume als Höhenaufschlag auf dem Wald: einzelne Kuppen oder, bei kleinen Maßstäben, ein raues Kronendach.
+ * Vereinfachte Bäume als Höhenaufschlag auf dem Wald: einzelne Bäume oder, bei kleinen Maßstäben, ein geschlossenes Kronendach.
  * Als Höhenfeld gibt es keine Überhänge, und die Zahl der Bäume kostet kaum Rechenzeit.
  */
 export const ROUGH_FROM = 25000;
@@ -17,8 +17,8 @@ export function treeShape(p: Params, style: TreeStyle): TreeShape {
   return { diameter: d, height: d * 0.8, spacing: d * { loose: 1.6, medium: 1.2, dense: 0.92 }[p.treeDensity] };
 }
 
-/** Reproduzierbarer Zufall 0…1 je Rasterzelle; hängt nur von der Lage ab, damit Bäume über Fliesenfugen passen. */
-function rnd(i: number, j: number, k: number): number {
+/** Reproduzierbarer Zufall 0…1 je Rasterzelle; hängt nur von der Lage ab, damit Bäume über Kachelfugen passen. */
+export function rnd(i: number, j: number, k: number): number {
   let h = Math.imul(i, 374761393) ^ Math.imul(j, 668265263) ^ Math.imul(k, 1274126177);
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   h = Math.imul(h ^ (h >>> 16), 2246822519);
