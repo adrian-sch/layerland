@@ -44,6 +44,19 @@
         <label><input type="radio" name="shape" value="hex"><span>Sechseck</span></label>
         <label><input type="radio" name="shape" value="circle"><span>Rund</span></label>
       </div>
+      <div class="seg shapes" role="radiogroup" aria-label="Zuschnitt" id="cuts">
+        <label><input type="radio" name="cut" value="none"><span>Ganz</span></label>
+        <label><input type="radio" name="cut" value="oval"><span>Oval</span></label>
+        <label><input type="radio" name="cut" value="island"><span>Insel</span></label>
+        <label><input type="radio" name="cut" value="free"><span>Zeichnen</span></label>
+      </div>
+      <p class="hint" id="cutHint"></p>
+      <div data-cut="island">
+        <label class="check"><input type="checkbox" data-key="cutOne"><span>Nur die Hauptinsel <small>aus = auch Nebeninseln und Küsten im Rahmen</small></span></label>
+        <label class="row"><span>Streifen Meer um die Küste</span><span class="num"><input type="number" data-key="cutMargin" min="0" max="30" step="any"><i>mm</i></span></label>
+        <button type="button" id="cutFit" class="quiet">Rahmen an Insel anpassen</button>
+      </div>
+      <button type="button" id="cutDraw" class="quiet" data-cut="free">Umriss neu zeichnen</button>
       <div class="row" data-hide="circle"><span>Anzahl</span><span class="pair"><input type="number" data-key="cols" min="1" max="12" step="1" aria-label="Spalten"><b>×</b><input type="number" data-key="rows" min="1" max="12" step="1" aria-label="Reihen"></span></div>
       <div class="row"><span id="sizeLabel">Kachelgröße</span><span class="pair"><input type="number" data-key="tileW" data-scale="10" min="2" max="50" step="any" aria-label="Breite in cm"><b data-only="rect">×</b><input data-only="rect" type="number" data-key="tileH" data-scale="10" min="2" max="50" step="any" aria-label="Höhe in cm"><i>cm</i></span></div>
       <label class="row"><span>Bodenstärke</span><span class="num"><input type="number" data-key="base" min="1.6" max="30" step="any"><i>mm</i></span></label>

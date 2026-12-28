@@ -1,3 +1,4 @@
+import { cutOf, ovalRing } from './cut';
 import type { Manifold, ManifoldToplevel } from 'manifold-3d';
 import type { Font } from 'opentype.js';
 import { bboxOf, layout, type BBox, type Pt, type Tile } from './geo';
@@ -57,15 +58,30 @@ type Edge = { len: number; dist: number; angle: number };
 
 export interface Plinth { solid: Manifold; text: Manifold | null; bbox: BBox; cap: number; missing: string[] }
 
+/** Kreis oder Ellipse mit Abstand `d` nach außen, abschreitbar nach Bogenlänge */
+function smoothCurve(a: number, b: number) {
+  const N = 1440, point = (t: number, d: number): { q: Pt; phi: number } => { const phi = Math.atan2(a * Math.sin(t), b * Math.cos(t)); return { q: [a * Math.cos(t) + d * Math.cos(phi), b * Math.sin(t) + d * Math.sin(phi)], phi }; };
+  const length = (d: number) => { let l = 0; for (let i = 0; i < N; i++) { const p = point((2 * Math.PI * i) / N, d).q, q = point((2 * Math.PI * (i + 1)) / N, d).q; l += Math.hypot(q[0] - p[0], q[1] - p[1]); } return l; };
+  return {
+    ring: (d: number) => Array.from({ length: 360 }, (_, i): Pt => point((i * Math.PI) / 180, d).q), length,
+    /** Stelle im Bogenabstand `s` vom Scheitel in Richtung `t` */
+    along(d: number, t: number, s: number) {
+      const h = (Math.sign(s) * 2 * Math.PI) / N; let left = Math.abs(s), p = point(t, d);
+      for (let i = 0; i < N && left > 0; i++) { const q = point(t + h, d), l = Math.hypot(q.q[0] - p.q[0], q.q[1] - p.q[1]); if (l >= left) return point(t + (h * left) / l, d); left -= l; t += h; p = q; }
+      return p;
+    },
+  };
+}
+
 /** Baut den Sockel von z = 0 bis plinthHeight. `solid` hat die Schrift bereits aus- oder angeformt, sofern `color` falsch ist. */
 export function buildPlinth(wasm: ManifoldToplevel, p: Params, tile: Tile, font: Font, color: boolean, keep: <T extends { delete(): void }>(o: T) => T): Plinth {
-  const { CrossSection, Manifold } = wasm, H = p.plinthHeight, rim = p.plinth === 'rim', round = p.shape === 'circle', R = p.tileW / 2, M = p.plinthMargin;
-  const local = tile.poly.map(([x, y]): Pt => [x - tile.cx, y - tile.cy]);
+  const { CrossSection, Manifold } = wasm, H = p.plinthHeight, rim = p.plinth === 'rim', oval = cutOf(p) === 'oval', round = p.shape === 'circle' || oval, R = p.tileW / 2, Rb = oval ? p.tileH / 2 : R, M = p.plinthMargin;
+  const at = smoothCurve(R, Rb);
+  const local = oval ? ovalRing(R, Rb) : tile.poly.map(([x, y]): Pt => [x - tile.cx, y - tile.cy]);
   const outline = keep(new CrossSection([local]));
   let body: Manifold, outer = outline;
   if (rim) {
-    const ring = (r: number) => keep(new CrossSection([Array.from({ length: 360 }, (_, i): Pt => [r * Math.cos((i * Math.PI) / 180), r * Math.sin((i * Math.PI) / 180)])]));
-    const grow = (d: number) => (round ? ring(R + d) : keep(keep(keep(outline.offset(d, 'Miter')).offset(-3, 'Miter')).offset(3, 'Round', 2, 48)));
+    const grow = (d: number) => (round ? keep(new CrossSection([at.ring(d)])) : keep(keep(keep(outline.offset(d, 'Miter')).offset(-3, 'Miter')).offset(3, 'Round', 2, 48)));
     outer = grow(M);
     body = keep(Manifold.hull([keep(outer.extrude(H - CHAMFER)), keep(grow(M - CHAMFER).extrude(H))]));
   } else body = keep(outline.extrude(H));
@@ -79,7 +95,7 @@ export function buildPlinth(wasm: ManifoldToplevel, p: Params, tile: Tile, font:
     return { len, angle, dist: q[0] * Math.cos(angle) + q[1] * Math.sin(angle) };
   });
   const edgeAt = (t: number) => edges.reduce((m, e) => (Math.cos(e.angle - t) > Math.cos(m.angle - t) + 1e-6 ? e : m));
-  const room = (t: number) => (round ? 2 * Math.PI * (R + (rim ? M / 2 : 0)) * (p.plinthPlace === 'opposite' && a && b ? 0.42 : 0.85) : edgeAt(t).len - (rim ? 2 : 8));
+  const room = (t: number) => (round ? at.length(rim ? M / 2 : 0) * (p.plinthPlace === 'opposite' && a && b ? 0.42 : 0.85) : edgeAt(t).len - (rim ? 2 : 8));
   const fit = (r: Run, cap: number, t: number) => Math.min(cap, room(t) / Math.max(r.width, 0.01));
   const lines: Line[] = [];
   const single = Math.min(p.plinthSize, usable / 1.35);
@@ -96,22 +112,22 @@ export function buildPlinth(wasm: ManifoldToplevel, p: Params, tile: Tile, font:
   }
 
   // --- Zeichen platzieren ---
-  const D = Math.min(p.plinthDepth, rim ? H - CHAMFER : p.shape === 'circle' ? R / 4 : 5), raised = p.plinthStyle === 'raised';
+  const D = Math.min(p.plinthDepth, rim ? H - CHAMFER : round ? Math.min(R, Rb) / 4 : 5), raised = p.plinthStyle === 'raised';
   const flat: Pt[][] = [], solids: Manifold[] = [];
   const reach = 3; // so weit ragen die Schriftkörper vor dem Zuschneiden durch die Wand
   for (const { run, base, dir: t, upright } of lines) for (const g of run.glyphs) {
     const s = g.x - run.width / 2, e = round ? null : edgeAt(t);
     if (rim) {
-      const mid = (e ? e.dist : R) + (M - CHAMFER) / 2, sign = upright ? -1 : 1;
-      const phi = e ? e.angle : t + (sign * s) / mid, n: Pt = [Math.cos(phi), Math.sin(phi)], right: Pt = [-n[1] * sign, n[0] * sign], up: Pt = [-n[0] * sign, -n[1] * sign];
+      const off = (M - CHAMFER) / 2, sign = upright ? -1 : 1, on = e ? null : at.along(off, t, sign * s);
+      const phi = e ? e.angle : on!.phi, n: Pt = [Math.cos(phi), Math.sin(phi)], right: Pt = [-n[1] * sign, n[0] * sign], up: Pt = [-n[0] * sign, -n[1] * sign], o: Pt = on ? on.q : [n[0] * (e!.dist + off), n[1] * (e!.dist + off)];
       const slide = e ? s : 0;
-      for (const r of g.rings) flat.push(r.map(([x, y]): Pt => [n[0] * mid + right[0] * (x + slide) + up[0] * (y + base), n[1] * mid + right[1] * (x + slide) + up[1] * (y + base)]));
+      for (const r of g.rings) flat.push(r.map(([x, y]): Pt => [o[0] + right[0] * (x + slide) + up[0] * (y + base), o[1] + right[1] * (x + slide) + up[1] * (y + base)]));
     } else {
-      const phi = e ? e.angle : t + s / R, n: Pt = [Math.cos(phi), Math.sin(phi)], slide = e ? s : 0, d = (e ? e.dist : R) - reach;
+      const on = e ? null : at.along(0, t, s), phi = e ? e.angle : on!.phi, n: Pt = [Math.cos(phi), Math.sin(phi)], slide = e ? s : 0, o: Pt = on ? [on.q[0] - n[0] * reach, on.q[1] - n[1] * reach] : [n[0] * (e!.dist - reach), n[1] * (e!.dist - reach)];
       const cs = keep(CrossSection.nonZero(g.rings.map((r) => r.map(([x, y]): Pt => [x + slide, y + H / 2 + base]))));
       if (cs.isEmpty()) continue;
       // Spalten: rechts entlang der Wand, z nach oben, Extrusion nach außen
-      solids.push(keep(keep(cs.extrude(2 * reach)).transform([-n[1], n[0], 0, 0, 0, 0, 1, 0, n[0], n[1], 0, 0, n[0] * d, n[1] * d, 0, 1])));
+      solids.push(keep(keep(cs.extrude(2 * reach)).transform([-n[1], n[0], 0, 0, 0, 0, 1, 0, n[0], n[1], 0, 0, o[0], o[1], 0, 1])));
     }
   }
   let text: Manifold | null = null;
@@ -120,7 +136,7 @@ export function buildPlinth(wasm: ManifoldToplevel, p: Params, tile: Tile, font:
     text = raised ? keep(keep(cs.extrude(D + (color ? 0 : 0.4))).translate(0, 0, H - (color ? 0 : 0.4))) : keep(keep(cs.extrude(D + (color && p.plinthStyle === 'inlay' ? 0 : 1))).translate(0, 0, H - D));
   } else if (solids.length) {
     const all = keep(Manifold.union(solids)), wall = (d: number) => {
-      const cs = round ? keep(new CrossSection([Array.from({ length: 360 }, (_, i): Pt => [(R + d) * Math.cos((i * Math.PI) / 180), (R + d) * Math.sin((i * Math.PI) / 180)])])) : keep(outline.offset(d, 'Miter'));
+      const cs = round ? keep(new CrossSection([at.ring(d)])) : keep(outline.offset(d, 'Miter'));
       return keep(keep(cs.extrude(H + 2)).translate(0, 0, -1));
     };
     // Erhaben: nur der Teil vor der Wand; sonst: nur der Teil hinter der Schriftfläche

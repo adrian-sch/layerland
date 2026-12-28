@@ -6,6 +6,7 @@ import { Frame, latOf, layout, lonOf, mercX, mercY, type Pt } from './geo';
 import { activeLayers, detailOf, raceFromOsm, type OsmElement } from './osm';
 import type { Params } from './params';
 import type { Peak } from './peaks';
+import type { Waters } from './cut';
 
 const BUCKET = 'https://overturemaps-extras-us-west-2.s3.amazonaws.com/';
 const WORLD = 2 * Math.PI * 6378137;
@@ -129,7 +130,7 @@ export function clipLine(l: Pt[], e: number): Pt[][] {
 }
 
 /** `cut`: Strecke mit Teiltunneln, die über die Kachel hinausläuft; `exits` nennt die Nachbarkacheln, in denen es weitergeht. */
-interface Piece { id: string; tags: Tags; peak?: Peak; polygons?: Pt[][][]; lines?: Pt[][]; cut?: Flag[]; exits?: [number, number][] }
+interface Piece { id: string; tags: Tags; peak?: Peak; /** Art des Gewässers */ water?: string; polygons?: Pt[][][]; lines?: Pt[][]; cut?: Flag[]; exits?: [number, number][] }
 
 /** Fügt gleich gerichtete Kachelstücke wieder zur ganzen Strecke zusammen; null, wenn Teile fehlen. */
 export function stitch(parts: Pt[][], tol = 2e-5): Pt[][] | null {
@@ -185,7 +186,7 @@ function tile(a: PMTiles, theme: Theme, z: number, x: number, y: number): Promis
               for (let k = 0, j = r.length - 1; k < r.length; j = k++) s += (r[j][0] - r[k][0]) * (r[k][1] + r[j][1]);
               if (s > 0 || !polygons.length) polygons.push([r.map(ll)]); else polygons[polygons.length - 1].push(r.map(ll));
             }
-            out.push({ id, tags, polygons });
+            out.push({ id, tags, polygons, ...(name === 'water' && { water: String(p.subtype) }) });
           }
         }
       }
@@ -238,6 +239,25 @@ export async function loadPeaks(p: Params): Promise<Peak[] | null> {
   }));
   // feste Reihenfolge, damit Vorschau und Export dieselben Turmformen ergeben
   return [...out].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, o]) => o);
+}
+
+/** Gewässerflächen im Rechteck [Süd, West, Nord, Ost], unabhängig von den eingeschalteten Ebenen */
+export async function loadWaters([s, w, n, e]: [number, number, number, number], progress: (f: number) => void = () => {}): Promise<Waters> {
+  const T = THEMES.base, jobs: [number, number, number][] = [], out: Waters = { ocean: [], lake: [], river: [] };
+  for (let z = T.max; ; z--) {
+    const q = 2 ** z / WORLD, x0 = Math.floor((mercX(w) + WORLD / 2) * q), x1 = Math.floor((mercX(e) + WORLD / 2) * q), y0 = Math.floor((WORLD / 2 - mercY(n)) * q), y1 = Math.floor((WORLD / 2 - mercY(s)) * q);
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) > 36 && z > T.min) continue;
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) jobs.push([z, x, y]);
+    break;
+  }
+  const a = await open(), all = jobs.length; let done = 0;
+  await Promise.all(Array.from({ length: 8 }, async () => {
+    for (let j; (j = jobs.pop());) {
+      for (const q of await tile(a.base, 'base', ...j)) if (q.water && q.polygons) (q.water === 'ocean' ? out.ocean : /^(lake|reservoir)$/.test(q.water) ? out.lake : /^(river|canal|stream|water)$/.test(q.water) ? out.river : []).push(...q.polygons);
+      progress(++done / all);
+    }
+  }));
+  return out;
 }
 
 export async function loadOverture(p: Params, progress: (s: string, f: number) => void): Promise<OsmElement[]> {

@@ -19,6 +19,7 @@ Web-Tool für 3D-druckbare Karten von Städten und Bergwelten, aufgeteilt in Kac
 1. Ort suchen, Vorlage „Stadt“, „Region“ oder „Berge“ wählen (der Ort bleibt dabei erhalten), Rahmen auf der Karte einstellen: Mitte ziehen verschiebt, der Eckpunkt ändert die Größe, die Balken an den Seiten ändern nur Länge oder Breite der Kacheln (Maßstab und Gegenseite bleiben), der runde Griff dreht (mit Umschalttaste in 15°-Schritten).
    `+` und `−` an den Seiten fügen Reihen und Spalten an oder nehmen sie weg. Dabei wächst der Ausschnitt, Maßstab und vorhandene Kacheln bleiben. Über das Feld „Anzahl“ wird dagegen derselbe Ausschnitt neu aufgeteilt.
 2. Form, Anzahl und Größe der Kacheln einstellen, zum Beispiel 4 × 6 zu 15 × 15 cm. „Rund“ ist immer eine einzelne Kachel, „Sechseck“ geht einzeln oder als Wabe.
+   **Zuschnitt** stanzt das ganze Modell aus, auch über mehrere Kacheln: „Oval“ (nur bei Rechtecken), „Insel“ (das Meer entfällt, der Rahmen legt sich um die Insel in der Kartenmitte) oder „Zeichnen“ (Umriss mit gedrückter Taste umfahren oder Ecken anklicken). Leere Kacheln entfallen. Mit Sockel steht eine Insel auf einer Platte mit Schrift.
 3. Höhenrelief an oder aus, Überhöhung, Karteninhalt, Farben, eigene Strecken.
 4. „Modell berechnen“, dann alle Kacheln oder eine einzelne exportieren.
 
@@ -154,4 +155,4 @@ Sinnvolle nächste Schritte:
 
 ## Aufbau
 
-`layers.ts` Ebenen · `geo.ts` Projektion und Kachelraster · `terrain.ts` Höhen · `overture.ts` Kacheln laden und übersetzen · `lod2.ts` amtliche Gebäude · `osm.ts` Overpass-Abfrage und Aufbereitung · `generalize.ts` Vereinfachung · `gpx.ts` Touren · `peaks.ts` Gipfel · `trees.ts` geschätzte Bäume · `canopy.ts` gemessene Bäume · `roofs.ts` Dachformen · `landmarks.ts` Wahrzeichen · `bridges.ts` Brücken · `markers.ts` Markierungen · `plinth.ts` Sockel · `model.ts` Geometrie (manifold-3d) · `export.ts` STL/3MF/ZIP · `worker.ts` Hintergrundberechnung · `map.ts`, `preview.ts`, `main.ts` Oberfläche
+`layers.ts` Ebenen · `geo.ts` Projektion und Kachelraster · `cut.ts` Zuschnitt und Inselsuche · `terrain.ts` Höhen · `overture.ts` Kacheln laden und übersetzen · `lod2.ts` amtliche Gebäude · `osm.ts` Overpass-Abfrage und Aufbereitung · `generalize.ts` Vereinfachung · `gpx.ts` Touren · `peaks.ts` Gipfel · `trees.ts` geschätzte Bäume · `canopy.ts` gemessene Bäume · `roofs.ts` Dachformen · `landmarks.ts` Wahrzeichen · `bridges.ts` Brücken · `markers.ts` Markierungen · `plinth.ts` Sockel · `model.ts` Geometrie (manifold-3d) · `export.ts` STL/3MF/ZIP · `worker.ts` Hintergrundberechnung · `map.ts`, `preview.ts`, `main.ts` Oberfläche

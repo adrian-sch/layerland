@@ -9,7 +9,7 @@ export const mercY = (lat: number) => R * Math.log(Math.tan(Math.PI / 4 + (lat *
 export const lonOf = (x: number) => x / R / rad;
 export const latOf = (y: number) => (2 * Math.atan(Math.exp(y / R)) - Math.PI / 2) / rad;
 
-export interface Tile { name: string; row: number; col: number; cx: number; cy: number; poly: Pt[]; bbox: BBox }
+export interface Tile { name: string; row: number; col: number; cx: number; cy: number; poly: Pt[]; /** Zugeschnittener Umriss samt Löchern; fehlt bei ganzen Kacheln */ rings?: Pt[][]; bbox: BBox }
 export interface BBox { x0: number; y0: number; x1: number; y1: number }
 
 export const bboxOf = (pts: ArrayLike<Pt>): BBox => {
@@ -59,6 +59,23 @@ export function layout(p: Params): { width: number; height: number; tiles: Tile[
   return { width, height, tiles };
 }
 const rowName = (r: number): string => (r >= 26 ? rowName(Math.floor(r / 26) - 1) : '') + String.fromCharCode(65 + (r % 26));
+
+/**
+ * Legt den Rahmen um einen Umriss (Ringe in Länge/Breite). Drehung und Kachelgröße bleiben;
+ * bei mehreren Rechteck-Kacheln wird die Zahl der Reihen angepasst, damit wenig leer bleibt.
+ */
+export function fitTo(p: Params, rings: Pt[][], room = 1.03): Pick<Params, 'lat' | 'lon' | 'groundWidth' | 'rows'> {
+  let q = { ...p };
+  for (let k = 0; k < 3; k++) { // Mitte und Maßstab hängen leicht voneinander ab
+    const F = new Frame(q), b = bboxOf(rings.flat().map(([x, y]) => F.toModel(x, y))), w = Math.max(0.01, b.x1 - b.x0) * room, h = Math.max(0.01, b.y1 - b.y0) * room, [lon, lat] = F.toLonLat((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);
+    let L = layout(q);
+    if (p.shape === 'rect' && p.cols > 1) { q.rows = Math.max(1, Math.min(MAX_TILES, Math.ceil((h * L.width) / w / p.tileH - 0.02))); L = layout(q); }
+    // Rund: Der Kreis muss die Ecken der Hülle nicht umschließen, wohl aber jeden Punkt
+    const f = p.shape === 'circle' ? (2 * room * Math.max(...rings.flat().map(([x, y]) => { const m = F.toModel(x, y); return Math.hypot(m[0] - (b.x0 + b.x1) / 2, m[1] - (b.y0 + b.y1) / 2); }))) / L.width : Math.max(w / L.width, h / L.height);
+    q = { ...q, lat, lon, groundWidth: Math.max(200, Math.min(400000, (F.n * L.width * f) / 1000)) };
+  }
+  return { lat: q.lat, lon: q.lon, groundWidth: q.groundWidth, rows: q.rows };
+}
 
 export type Side = 'n' | 'e' | 's' | 'w';
 export const MAX_TILES = 12;

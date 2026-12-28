@@ -1,11 +1,12 @@
 import { CLASSES, LOCAL, MapView, UNSURE } from './map';
 import { Preview } from './preview';
-import { Frame, layout, bboxOf } from './geo';
+import { Frame, layout, bboxOf, fitTo } from './geo';
+import { cutOf } from './cut';
 import { parseTour, TOUR_FILE } from './gpx';
 import demoGpx from '../beispiele/mirador-base-torres.gpx?raw';
 import { SYMBOLS, type Marker, type MarkerKind, type SymbolId } from './markers';
 import { GROUPS, LAYER, LAYERS } from './layers';
-import { cityPreset, mountainPreset, overviewPreset, PLINTH, type Params, type Shape } from './params';
+import { cityPreset, mountainPreset, overviewPreset, PLINTH, type Cut, type Params, type Shape } from './params';
 import { ROUGH_FROM, treeStyle } from './trees';
 import { hasPlinth, outerSize, plinthLift } from './plinth';
 import { localSources, mhInFrame, overlaps, type LocalSource, type MhSource } from './dem';
@@ -31,6 +32,7 @@ function restore(): Params {
 let p = restore();
 let own: LocalSource[] | null = null; // Höhendaten des Layerland-Servers; null = läuft ohne Server
 let view: 'map' | 'sources' | '3d' = 'map';
+let drawing = false; // Umriss wird gerade gezeichnet
 let shown = ''; // Geometrie-Schlüssel des zuletzt berechneten Modells
 
 /** Alles, was die Geometrie bestimmt; Farben und Namen gehören nicht dazu und wirken sofort. */
@@ -58,6 +60,11 @@ function sync(structure: boolean) {
     else el.value = typeof v === 'number' ? String(+(v / Number(el.dataset.scale ?? 1)).toFixed(3)) : String(v);
   }
   $$<HTMLInputElement>('[name=shape]').forEach((r) => { r.checked = r.value === p.shape; });
+  const cut = cutOf(p);
+  $$<HTMLInputElement>('[name=cut]').forEach((r) => { r.checked = r.value === (drawing ? 'free' : cut); if (r.value === 'oval') r.disabled = p.shape !== 'rect'; });
+  $$('[data-cut]').forEach((e) => { e.hidden = e.dataset.cut !== cut || drawing; });
+  $('#cutHint').textContent = drawing ? 'Auf der Karte mit gedrückter Maustaste um das Gebiet fahren oder Ecken einzeln anklicken. Doppelklick schließt den Umriss, Esc bricht ab.' : {
+    none: 'Zuschnitt: das Modell füllt die Kacheln ganz aus.', oval: 'Oval in den Maßen aller Kacheln zusammen.', island: 'Das Meer entfällt, der Rand folgt der Küste. Geht auch für Inseln in Seen.', free: 'Der Umriss bleibt an seinem Ort, auch wenn du den Rahmen verschiebst.' }[cut] + (cut === 'none' || layout(p).tiles.length === 1 ? '' : ' Leere Kacheln entfallen.');
   $$('[data-hide]').forEach((e) => { e.hidden = e.dataset.hide === p.shape; });
   $$('[data-only]').forEach((e) => { e.hidden = e.dataset.only !== p.shape; });
   $$('[data-if]').forEach((e) => { e.hidden = !p[e.dataset.if as keyof Params]; });
@@ -97,7 +104,7 @@ function sync(structure: boolean) {
   $('#facts').innerHTML = [
     ['Maßstab', `1 : ${de(Math.round(n / 10 ** Math.max(0, Math.floor(Math.log10(n)) - 2)) * 10 ** Math.max(0, Math.floor(Math.log10(n)) - 2))}`],
     ['Fläche', `${de((L.width * n) / 1e6, 1)} × ${de((L.height * n) / 1e6, 1)} km`],
-    ['Gesamtmodell', `${de(ow / 10, 1)} × ${de(oh / 10, 1)} cm, ${hasPlinth(p) ? 'mit Sockel' : `${L.tiles.length} ${L.tiles.length === 1 ? 'Kachel' : 'Kacheln'}`}`],
+    ['Gesamtmodell', `${de(ow / 10, 1)} × ${de(oh / 10, 1)} cm, ${hasPlinth(p) ? 'mit Sockel' : `${L.tiles.length === 1 ? '1 Kachel' : `${cutOf(p) === 'none' ? '' : 'bis zu '}${L.tiles.length} Kacheln`}`}`],
   ].map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('');
   map.update(p); demHint(); if (view === 'sources') drawStereo();
   const stale = !!shown && shown !== geometryKey(p);
@@ -317,20 +324,39 @@ function build() {
   shown = ''; $('#export').hidden = true; $('#empty').hidden = true; tab('3d');
   try { preview ??= new Preview($('#view'), (name) => { $<HTMLSelectElement>('#tile').value = name; preview!.select(name); }); }
   catch { return fail('Die 3D-Vorschau braucht WebGL. Bitte Hardwarebeschleunigung im Browser aktivieren.'); }
-  const L = layout(q);
+  const names: string[] = []; // ohne leere Kacheln
   preview.reset(...outerSize(q), hasPlinth(q) && q.plinth === 'flush' ? q.plinthSide : undefined);
   run({ type: 'preview', p: q }, (m) => {
     if (m.type === 'preview-start') {
       const height = q.base + m.relief + plinthLift(q);
       $('#info').textContent = [q.terrain ? `Gelände ${de(Math.round(m.minElev) || 0)} bis ${de(m.maxElev)} m ü. M. ergibt ${de(m.relief, 1)} mm Relief, höchster Geländepunkt ${de(height, 1)} mm.` : `Ebene Grundplatte, ${de(q.base + plinthLift(q), 1)} mm.`, ...m.notes].join(' ');
-    } else if (m.type === 'preview-tile') preview!.add(m.tile);
+    } else if (m.type === 'preview-tile') { names.push(m.tile.name); preview!.add(m.tile); }
     else if (m.type === 'done') {
       shown = geometryKey(q);
       if (m.notes?.length) $('#info').textContent += ' ' + m.notes.join(' ');
-      $<HTMLSelectElement>('#tile').replaceChildren(...(L.tiles.length > 1 ? [new Option(`Alle ${L.tiles.length} Kacheln (ZIP)`, '')] : []), ...L.tiles.map((t) => new Option(`Kachel ${t.name}`, t.name)));
+      $<HTMLSelectElement>('#tile').replaceChildren(...(names.length > 1 ? [new Option(`Alle ${names.length} Kacheln (ZIP)`, '')] : []), ...names.map((t) => new Option(`Kachel ${t}`, t)));
       $('#export').hidden = false; sync(false);
     }
   });
+}
+/** Sucht die Insel an der Kartenmitte und legt den Rahmen darum */
+function fitIsland() {
+  if (worker?.busy) return;
+  run({ type: 'island', p }, (m) => {
+    if (m.type !== 'island') return;
+    if (!m.rings) return fail('Hier wurde keine Insel gefunden. Rahmen auf eine Insel schieben und noch einmal „Rahmen an Insel anpassen“ drücken, oder den Umriss selbst zeichnen.');
+    map.showIsland(m.rings); set({ cut: 'island', ...fitTo(p, m.rings, 1.03 + (2 * p.cutMargin) / layout(p).width) }); toMap(); map.fit();
+  });
+}
+function drawCut() {
+  const start = () => { drawing = true; sync(false); toMap(); map.draw((ring) => { drawing = false; if (!ring) return sync(false); set({ cut: 'free', cutRing: ring, ...fitTo(p, [ring]) }); map.fit(); }); };
+  if (drawing) return; start();
+}
+function chooseCut(cut: Cut) {
+  if (drawing) map.stopDrawing();
+  if (cut === 'free' && p.cutRing.length < 3) return drawCut();
+  set({ cut }); if (cut === 'free') { set(fitTo(p, [p.cutRing])); map.fit(); }
+  if (cut === 'island') fitIsland();
 }
 function download(format: Format) {
   run({ type: 'export', p, format, tile: $<HTMLSelectElement>('#tile').value || null }, (m) => {
@@ -370,7 +396,7 @@ async function search() {
     box.hidden = true;
     // Gefundener Ort wird Projekttitel, solange dort nichts Eigenes steht
     set({ lat, lon, ...((!p.plinthTitle || p.titlePlace) && name && { plinthTitle: name, titlePlace: { name, lat, lon } }) });
-    toMap(); map.fit(); };
+    toMap(); map.fit(); if (cutOf(p) === 'island') fitIsland(); };
   const c = q.match(COORDS);
   if (c && Math.abs(+c[1]) < 85 && Math.abs(+c[2]) <= 180) return jump(+c[1], +c[2]);
   box.hidden = false; box.replaceChildren(make('p', { textContent: 'Suche läuft' }));
@@ -399,11 +425,15 @@ for (const el of $$<HTMLInputElement>('[data-key]')) {
 $$<HTMLInputElement>('[name=shape]').forEach((r) => r.addEventListener('change', () => set({ shape: r.value as Shape })));
 // Eingesetzte Touren stehen als dünne Wand auf dem Druckbett und brauchen mehr Breite
 $$<HTMLInputElement>('[name=mono]').forEach((r) => r.addEventListener('change', () => set(r.value === '1' ? { mono: true, tourWidth: Math.max(1.6, p.tourWidth) } : { mono: false })));
+$$<HTMLInputElement>('[name=cut]').forEach((r) => r.addEventListener('change', () => chooseCut(r.value as Cut)));
+$('#cutFit').onclick = fitIsland; $('#cutDraw').onclick = drawCut;
 $('#demo').onclick = () => void addGpx([new File([demoGpx], 'Mirador Base Torres.gpx')]);
 $$('[data-preset]').forEach((b) => b.addEventListener('click', () => { 
   // Der gewählte Ort bleibt; nur Stil und Größe wechseln.
   const make = { city: cityPreset, overview: overviewPreset, mountain: mountainPreset }[b.dataset.preset as 'city']!;
-  set({ ...make(), lat: p.lat, lon: p.lon, source: p.source, tours: p.tours, markers: p.markers, tourWidth: p.tourWidth, tourRelief: p.tourRelief, tourFit: p.tourFit, mono: p.mono, monoColor: p.monoColor, dem: p.dem, nozzle: p.nozzle, fine: p.fine, roofs: p.roofs, lod2: p.lod2, landmarks: p.landmarks, bridges: p.bridges, treeSource: p.treeSource, ...Object.fromEntries(Object.entries(p).filter(([k]) => k.startsWith('plinth'))) }, true); toMap(); map.fit(); }));
+  set({ ...make(), lat: p.lat, lon: p.lon, source: p.source, tours: p.tours, markers: p.markers, tourWidth: p.tourWidth, tourRelief: p.tourRelief, tourFit: p.tourFit, mono: p.mono, monoColor: p.monoColor, dem: p.dem, nozzle: p.nozzle, fine: p.fine, roofs: p.roofs, lod2: p.lod2, landmarks: p.landmarks, bridges: p.bridges, treeSource: p.treeSource, cut: p.cut, cutRing: p.cutRing, cutOne: p.cutOne, cutMargin: p.cutMargin,
+    // Ein Umriss hat seinen Platz im Rahmen; den behält er auch in einem anderen Stil
+    ...((p.cut === 'island' || p.cut === 'free') && { groundWidth: p.groundWidth, shape: p.shape, cols: p.cols, rows: p.rows, tileW: p.tileW, tileH: p.tileH }), ...Object.fromEntries(Object.entries(p).filter(([k]) => k.startsWith('plinth'))) }, true); toMap(); map.fit(); }));
 $$('[data-format]').forEach((b) => b.addEventListener('click', () => download(b.dataset.format as Format)));
 $('#markHouse').onclick = () => addMarker('house'); $('#markSymbol').onclick = () => addMarker('symbol');
 $('#here').onclick = () => { const c = map.map.getCenter(); toMap(); set({ lat: c.lat, lon: c.lng }); };

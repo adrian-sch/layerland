@@ -127,7 +127,7 @@ Node 22, Python 3.
 
     npm ci
     npm run dev
-    npm test                          # 62 Tests
+    npm test                          # 67 Tests
     npm run build
     cp dist/index.html server/layerland.html
     python server/test_server.py      # 15 Tests, braucht server/requirements.txt
@@ -166,3 +166,11 @@ Der Raspberry hat nur knapp 2 GB Speicher und betreibt auch Home Assistant und O
 - Vereinfachte Gleise enthalten Verbindungsstücke, die es in Wirklichkeit nicht gibt.
 - `hoehenmodell/` ist nur Archiv und läuft nicht mehr.
 - Das Repository hat noch keine Lizenz.
+
+## Zuschnitt: Insel, Oval, gezeichneter Umriss
+
+- `src/cut.ts`: `cutRings` liefert den Umriss in Modell-mm, `cutTiles` verteilt ihn auf die Kacheln (`Tile.rings`), `rebase` legt den tiefsten Punkt neu fest. `ModelBuilder` schneidet nur noch mit `tile.rings ?? [tile.poly]`.
+- Küste kommt immer aus Overture (`loadWaters`), unabhängig von Kartenquelle und Wasserebene. Reihenfolge: Meer, dann Seen, dann Flüsse, zuletzt Dämme bis 240 m Breite trennen (Sylt).
+- Reste unter 80 mm² gehen an die Nachbarkachel, die dadurch etwas über ihr Rastermaß hinausragen kann. Einzelne Inseln unter 25 mm² und Teile schmaler als 0,8 mm entfallen.
+- Getestet mit Madeira, Mainau, Sylt und Manhattan. Noch nicht gedruckt, Zeichnen mit dem Finger nicht auf einem echten Gerät probiert.
+- `server/daten/Madeira_5m.tif`: amtliches 5-m-Modell der ganzen Insel, auf Wunsch des Besitzers im Repository. Quelle: dados.gov.pt, eine Lizenz ist dort nicht angegeben, vor Verkauf von Drucken bei der DROTe nachfragen. Rund 12.700 Fehlwerte (bis -999 m) sind entfernt. „Felsgipfel ergänzen“ dort ausschalten.

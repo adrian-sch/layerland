@@ -2,6 +2,7 @@ import { LAYERS } from './layers';
 import type { Marker } from './markers';
 
 export type BridgeStyle = 'flat' | 'wall' | 'wide' | 'dam' | 'arch';
+export type Cut = 'none' | 'oval' | 'island' | 'free';
 export type Shape = 'rect' | 'hex' | 'circle';
 export interface LayerSetting { on: boolean; color: string; relief: number }
 export interface Tour { name: string; color: string; on: boolean; /** [lon, lat][] je Segment */ segments: [number, number][][] }
@@ -16,6 +17,14 @@ export interface Params {
   /** Kachelmaß in mm; bei Sechseck/Kreis zählt nur tileW (Schlüsselweite/Durchmesser) */
   tileW: number; tileH: number;
   gap: number;
+  /** Zuschnitt des ganzen Modells: ganze Kacheln, Oval, Küstenlinie oder gezeichneter Umriss */
+  cut: Cut;
+  /** gezeichneter Umriss als [lon, lat][] */
+  cutRing: [number, number][];
+  /** nur die Hauptinsel, ohne Nebeninseln und Festland */
+  cutOne: boolean;
+  /** Streifen Meer um die Küste in mm */
+  cutMargin: number;
   base: number;
   terrain: boolean;
   zMult: number;
@@ -90,7 +99,7 @@ const layerSet = (...on: string[]) =>
   Object.fromEntries(LAYERS.map((l) => [l.id, { on: on.includes(l.id), color: l.color, relief: l.relief }]));
 
 const COMMON = {
-  rotation: 0, shape: 'rect' as Shape, tileW: 150, tileH: 150, gap: 0.2, base: 3, clampSea: true, dem: 'auto', peaks: false, trees: 'off' as const, treeSource: 'measured' as const, treeSize: 2.4, treeDensity: 'medium' as const, ...PLINTH,
+  rotation: 0, shape: 'rect' as Shape, tileW: 150, tileH: 150, gap: 0.2, cut: 'none' as Cut, cutRing: [] as [number, number][], cutOne: true, cutMargin: 0, base: 3, clampSea: true, dem: 'auto', peaks: false, trees: 'off' as const, treeSource: 'measured' as const, treeSize: 2.4, treeDensity: 'medium' as const, ...PLINTH,
   buildingMult: 1, roofs: 'data' as const, lod2: true, landmarks: true, bridges: 'wall' as const, minBuilding: 0.8, nozzle: 0.4, fine: 'warn' as const, roadDetail: 0, source: 'overture' as const, simplifyMap: 'auto' as const, colorDepth: 0.8, tourWidth: 1.2, tourRelief: 0.8, mono: false, monoColor: '#f3f2ee', tourFit: 0.15, tours: [] as Tour[], markers: [] as Marker[],
 };
 export const cityPreset = (): Params => ({
