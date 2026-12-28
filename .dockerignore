@@ -1,0 +1,7 @@
+# Nur was das Image braucht
+*
+!server/server.py
+!server/layerland.html
+!server/requirements.txt
+!stereo/*.py
+!stereo/requirements.txt

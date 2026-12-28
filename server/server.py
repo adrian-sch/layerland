@@ -128,6 +128,8 @@ class Bestand:
                 src = {'id': hashlib.sha1(e.name.encode()).hexdigest()[:10], 'name': str(meta.get('name') or e.stem.replace('_', ' ')), 'license': str(meta.get('lizenz') or ''), 'kind': str(meta.get('art') or 'datei'),
                        'files': len(files), 'errors': errors[:5], 'file': e.name}
                 if good:
+                    # Die erste Datei gewinnt, spätere füllen nur Lücken: feinste zuerst, bei Pléiades-Archiven (2 und 20 m, SGM und BM) SGM vor BM
+                    good.sort(key=lambda g: (g[1]['res'], 'SGM' not in Path(g[0]).name.upper()))
                     b = [i['bbox'] for _, i in good]
                     src |= {'bbox': [min(q[0] for q in b), min(q[1] for q in b), max(q[2] for q in b), max(q[3] for q in b)], 'resolution': float(meta.get('aufloesung') or min(i['res'] for _, i in good)),
                             'min': min(i['min'] for _, i in good), 'max': max(i['max'] for _, i in good), 'rings': [r for _, i in good for r in i['rings']], '_files': good, '_meta': meta}

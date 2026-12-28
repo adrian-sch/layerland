@@ -139,4 +139,16 @@ print("fertig " + name)
         self.assertEqual(self.put('murks.zip', b'kein zip')[0], 400); self.assertFalse([p for p in self.root.iterdir() if p.name.startswith('.upload')])
 
 
+class Vorrang(unittest.TestCase):
+    def test_feinste_datei_zuerst(self):
+        with tempfile.TemporaryDirectory() as t:
+            r = Path(t); d = r / 'PGO'; d.mkdir()
+            for name, res, h in (('x_20m_SGM.tif', 20, 2000), ('x_2m_BM.tif', 2, 1500), ('x_2m_SGM.tif', 2, 1000)):
+                n = 2000 // res; a = np.full((n, n), h, 'f4')
+                if res == 2: a[:, :n // 4] = -9999  # Lücke, die nur das grobe Modell füllt
+                with rasterio.open(d / name, 'w', driver='GTiff', width=n, height=n, count=1, dtype='float32', crs='EPSG:3857', nodata=-9999, transform=from_origin(0, 2000, res, res)) as q: q.write(a, 1)
+            b = server.Bestand(r); s = b.scan()[0]; z = b.cut(s['id'], (0, 0, 2000, 2000), 100, 100)
+            self.assertEqual(s['resolution'], 2); self.assertTrue((z[:, 30:] == 1000).all()); self.assertTrue((z[5:-5, 2:20] == 2000).all())
+
+
 if __name__ == '__main__': unittest.main()
