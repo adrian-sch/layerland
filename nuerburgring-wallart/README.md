@@ -18,8 +18,8 @@ Die fertigen 3MF (rund 750 MB) liegen im eigenen Branch [`druckdateien-nuerburgr
 Im Projektordner:
 
     npm ci
-    pip install -r wandbild/requirements.txt
-    JOBS=4 bash wandbild/alles.sh
+    pip install -r nuerburgring-wallart/requirements.txt
+    JOBS=4 bash nuerburgring-wallart/alles.sh
 
 Dauerte hier (4 Kerne, 15 GB Speicher) rund 7 Minuten. Drei gleichzeitige Läufe von `raster.py` haben den Speicher gesprengt. Auf kleinen Rechnern `JOBS=1`, auf dem Raspberry nie getestet.
 
@@ -34,11 +34,11 @@ Dauerte hier (4 Kerne, 15 GB Speicher) rund 7 Minuten. Drei gleichzeitige Läufe
 | `vorschau.py` | Bilder aus den echten Druckkörpern |
 | `versatz.py` | Ausschnitt suchen, der die Strecke ohne Krümel schneidet |
 
-`daten/` enthält Karte und Gebäude vom 28.12.2026, damit das Ergebnis wiederholbar ist. Ohne Überhöhung: `ZF=1 bash wandbild/alles.sh`, dann in `konfig.py` die Unterkante des Teststücks (`TEST`) anpassen.
+`daten/` enthält Karte und Gebäude vom 28.12.2026, damit das Ergebnis wiederholbar ist. Ohne Überhöhung: `ZF=1 bash nuerburgring-wallart/alles.sh`, dann in `konfig.py` die Unterkante des Teststücks (`TEST`) anpassen.
 
 ### Andere Strecke
 1. In `konfig.py` und `gelaende.ts` Mitte und Größe ändern, in `konfig.py` auch `BBOX`.
-2. `python3 holen.py --osm` und `npx tsx wandbild/gelaende.ts --gebaeude`.
+2. `python3 holen.py --osm` und `npx tsx nuerburgring-wallart/gelaende.ts --gebaeude`.
 3. In `raster.py` die Funktion `red()` anpassen. Sie entscheidet, welche Wege rot werden, und enthält Regeln nur für den Nürburgring.
 4. `raster.py`, dann `versatz.py`. Bei Teilen unter etwa 80 mm² den Ausschnitt verschieben.
 

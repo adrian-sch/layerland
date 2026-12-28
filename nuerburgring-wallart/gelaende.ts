@@ -1,6 +1,6 @@
 /**
  * Schritt 1b: Gelände (Mapterhorn) und Gebäude (Overture) mit dem Code des Tools holen.
- * Aufruf im Projektordner: npx tsx wandbild/gelaende.ts [--gebaeude]
+ * Aufruf im Projektordner: npx tsx nuerburgring-wallart/gelaende.ts [--gebaeude]
  * Die Werte unten müssen zu konfig.py passen.
  */
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
