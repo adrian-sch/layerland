@@ -52,6 +52,11 @@ export const LAYERS: LayerDef[] = [
     area: (t) => (!!t.building && t.building !== 'no') || (!!t['building:part'] && t['building:part'] !== 'no'),
   },
   {
+    id: 'raceway', name: 'Rennstrecken', kind: 'line', color: '#c8202f', relief: 0.6, minWidth: 0.9,
+    query: () => ['way["highway"="raceway"]'],
+    line: (t) => (t.highway === 'raceway' && !inTunnel(t) && t.area !== 'yes' ? { width: Number(t.width) || (t.raceway === 'pitlane' ? 8 : 11), weight: t.raceway === 'pitlane' || /Boxengasse|pit ?lane/i.test(t.name ?? '') ? 0.7 : 1.3 } : null),
+  },
+  {
     id: 'road', name: 'Straßen', kind: 'line', color: '#3d4148', relief: 0.4, minWidth: 0.6,
     query: (d) => [`way["highway"~"^(${Object.keys(ROADS).filter((k) => ROADS[k][0] <= d).join('|')})$"]`],
     line: (t, d) => {
@@ -65,6 +70,29 @@ export const LAYERS: LayerDef[] = [
     line: (t, _d, n) => /^(rail|light_rail|narrow_gauge|funicular)$/.test(t.railway ?? '') && !inTunnel(t)
       && !(n > 15000 && t.service) ? { width: 3.5, weight: 1 } : null,
   },
+  {
+    id: 'tram', name: 'Straßenbahn', kind: 'line', color: '#8a4b3c', relief: 0.4, minWidth: 0.5,
+    query: () => ['way["railway"="tram"]'],
+    line: (t) => (t.railway === 'tram' && !inTunnel(t) ? { width: 2.6, weight: 0.9 } : null),
+  },
+  {
+    id: 'lift', name: 'Seilbahnen & Lifte', kind: 'line', color: '#2b2f33', relief: 0.5, minWidth: 0.6,
+    query: () => ['way["aerialway"~"^(cable_car|gondola|mixed_lift|chair_lift|drag_lift|t-bar|j-bar|platter|magic_carpet|rope_tow)$"]'],
+    line: (t) => (/^(cable_car|gondola|mixed_lift|chair_lift|drag_lift|t-bar|j-bar|platter|magic_carpet|rope_tow)$/.test(t.aerialway ?? '') ? { width: 4, weight: 1 } : null),
+  },
+  {
+    id: 'runway', name: 'Flugpisten', kind: 'mixed', color: '#5d6269', relief: 0.3, minWidth: 0.6,
+    query: () => ['way["aeroway"~"^(runway|taxiway|apron)$"]', 'rel["type"="multipolygon"]["aeroway"="apron"]'],
+    area: (t) => t.aeroway === 'apron' || (t.aeroway === 'runway' && t.area === 'yes'),
+    line: (t) => (t.aeroway === 'runway' ? { width: Number(t.width) || 45, weight: 1.6 } : t.aeroway === 'taxiway' ? { width: Number(t.width) || 20, weight: 0.8 } : null),
+  },
+  {
+    id: 'pier', name: 'Stege & Molen', kind: 'mixed', color: '#a58a68', relief: 0.3, minWidth: 0.6,
+    query: () => ['way["man_made"~"^(pier|breakwater)$"]', 'rel["type"="multipolygon"]["man_made"~"^(pier|breakwater)$"]'],
+    area: (t) => /^(pier|breakwater)$/.test(t.man_made ?? '') && t.area === 'yes',
+    line: (t) => (/^(pier|breakwater)$/.test(t.man_made ?? '') ? { width: Number(t.width) || (t.man_made === 'pier' ? 4 : 10), weight: 1 } : null),
+  },
+  { id: 'parking', name: 'Parkplätze', color: '#8c9095', relief: 0, ...areas(tagArea('amenity', 'parking')) },
   {
     id: 'water', name: 'Wasser', kind: 'mixed', color: '#2f7fb8', relief: -0.6, minWidth: 0.6,
     query: (_d, n) => [

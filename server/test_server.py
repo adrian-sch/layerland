@@ -151,4 +151,19 @@ class Vorrang(unittest.TestCase):
             self.assertEqual(s['resolution'], 2); self.assertTrue((z[:, 30:] == 1000).all()); self.assertTrue((z[5:-5, 2:20] == 2000).all())
 
 
+class Baeume(unittest.TestCase):
+    def test_ausschnitt_ueber_dateigrenze(self):
+        welt = 40075016.68557849; s = welt / 512; n = 2048; px = s / n; x, y = 266, 171
+        with tempfile.TemporaryDirectory() as t:
+            for i, wert in ((0, 12), (1, 20)):  # östlich davon fehlt die Datei: Meer
+                a = np.full((n, n), wert, 'u1'); a[:n // 2] = 0
+                with rasterio.open(f'{t}/{server.Baumhoehen.quadkey(x + i, y, 9)}.tif', 'w', driver='GTiff', width=n, height=n, count=1, dtype='uint8', crs='EPSG:3857', transform=from_origin((x + i) * s - welt / 2, welt / 2 - y * s, px, px)) as d: d.write(a, 1)
+            b = server.Baumhoehen(t + '/'); mx, my = (x + 1) * s - welt / 2, welt / 2 - (y + .5) * s
+            z = b.cut((mx - 5000, my - 5000, mx + 5000, my + 5000), 100, 100); self.assertEqual(z.dtype, np.uint8)
+            self.assertTrue((z[:49] == 0).all()); self.assertTrue((z[52:, :49] == 48).all()); self.assertTrue((z[52:, 52:] == 80).all())
+            e = b.cut((mx + s - 4000, my - 4000, mx + s + 4000, my), 40, 20); self.assertTrue((e[2:, :19] == 80).all() and (e[:, 21:] == 0).all())
+            with self.assertRaises(server.Fehler): b.cut((mx - 20000, my, mx + 20000, my + 100), 100, 100)
+        self.assertEqual(server.Baumhoehen.quadkey(266, 170, 9), '120203030')
+
+
 if __name__ == '__main__': unittest.main()

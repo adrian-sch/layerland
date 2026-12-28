@@ -5,13 +5,14 @@ Start:  python server.py            nur auf diesem Rechner
         python server.py --lan      im Heimnetz (z. B. Raspberry Pi)
 Einzige Abhängigkeit: rasterio.
 """
-import argparse, hashlib, json, math, operator, os, re, shutil, subprocess, sys, tarfile, tempfile, threading, traceback, zipfile
+import argparse, hashlib, json, math, operator, os, re, shutil, subprocess, sys, tarfile, tempfile, threading, traceback, urllib.error, urllib.request, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 import numpy as np
 import rasterio
+import rasterio.windows
 from rasterio.crs import CRS
 from rasterio.features import shapes
 from rasterio.transform import Affine, from_bounds
@@ -217,6 +218,56 @@ class Bestand:
             box.rename(target); return target.name
 
 
+class Baumhoehen:
+    """Baumhöhen aus der weltweiten Karte von Meta und WRI (rund 1 m, CC BY 4.0). Es wird nur der nötige Ausschnitt geladen."""
+
+    QUELLE = 'https://dataforgood-fb-data.s3.amazonaws.com/forests/v1/alsgedi_global_v6_float/chm/'
+    Z = 9; GROB = 14000  # Dateien im Kachelraster dieser Stufe; so viele Bildpunkte je Seite werden höchstens gelesen
+
+    def __init__(self, quelle: str = ''):
+        self.quelle, self.lock, self.merk = quelle or self.QUELLE, threading.Lock(), {}
+
+    @staticmethod
+    def quadkey(x: int, y: int, z: int) -> str:
+        return ''.join(str(((x >> i) & 1) + 2 * ((y >> i) & 1)) for i in range(z - 1, -1, -1))
+
+    def fehlt(self, url: str) -> bool:
+        """Über dem Meer gibt es keine Datei. Ein Netzfehler darf nicht wie „keine Bäume“ aussehen."""
+        if not url.startswith('http'): return not Path(url).exists()
+        try:
+            urllib.request.urlopen(urllib.request.Request(url, method='HEAD', headers={'User-Agent': 'layerland'}), timeout=20).close(); return False
+        except urllib.error.HTTPError as e:
+            if e.code in (403, 404): return True
+            raise Fehler('Der Server mit den Baumhöhen antwortet gerade nicht richtig.')
+        except OSError: raise Fehler('Der Server mit den Baumhöhen ist nicht erreichbar.')
+
+    def cut(self, box: tuple, w: int, h: int) -> np.ndarray:
+        """Ausschnitt in Web-Mercator, uint8 in Viertelmetern, Zeile 0 im Norden"""
+        x0, y0, x1, y1 = box; welt = 40075016.68557849; s = welt / 2 ** self.Z
+        if max(x1 - x0, y1 - y0) / 1.194 > self.GROB: raise Fehler('Der Ausschnitt ist dafür zu groß (höchstens etwa 10 km).')
+        with self.lock:
+            key = (*box, w, h)
+            if key in self.merk: return self.merk[key]
+            out = np.zeros((h, w), 'u1'); rx, ry = (x1 - x0) / w, (y1 - y0) / h
+            for tx in range(math.floor((x0 + welt / 2) / s), math.floor((x1 + welt / 2) / s) + 1):
+                for ty in range(max(0, math.floor((welt / 2 - y1) / s)), min(2 ** self.Z - 1, math.floor((welt / 2 - y0) / s)) + 1):
+                    url = f'{self.quelle}{self.quadkey(tx % 2 ** self.Z, ty, self.Z)}.tif'
+                    # Bildpunkte, deren Mitte in dieser Datei liegt
+                    kx, ky = tx * s - welt / 2, welt / 2 - ty * s
+                    c0, c1 = max(0, math.ceil((kx - x0) / rx - .5)), min(w, math.ceil((kx + s - x0) / rx - .5)); r0, r1 = max(0, math.ceil((y1 - ky) / ry - .5)), min(h, math.ceil((y1 - ky + s) / ry - .5))
+                    if c1 <= c0 or r1 <= r0 or self.fehlt(url): continue
+                    try:
+                        with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN='EMPTY_DIR', GDAL_HTTP_TIMEOUT=60, GDAL_HTTP_MAX_RETRY=2, GDAL_CACHEMAX=64), rasterio.open(url if not url.startswith('http') else '/vsicurl/' + url) as ds:
+                            p = ds.width / s; grob = rx * p
+                            for a in range(r0, r1, 256):  # streifenweise, das schont den Speicher
+                                b = min(r1, a + 256); win = rasterio.windows.Window((x0 + c0 * rx - kx) * p, (ky - y1 + a * ry) * p, (c1 - c0) * rx * p, (b - a) * ry * p).intersection(rasterio.windows.Window(0, 0, ds.width, ds.height))
+                                t = ds.read(1, window=win, out_shape=(b - a, c1 - c0), out_dtype='f4', resampling=Resampling.average if grob > 1.3 else Resampling.bilinear)
+                                out[a:b, c0:c1] = np.where((t > 0) & (t < 100), np.clip(t, 0, 63) * 4, 0)
+                    except rasterio.errors.RasterioError: raise Fehler('Die Baumhöhen ließen sich nicht lesen. Bitte später noch einmal versuchen.')
+            if len(self.merk) >= 4: self.merk.pop(next(iter(self.merk)))
+            self.merk[key] = out; return out
+
+
 class Messung:
     """Startet die Stereomessung als eigenen Prozess, höchstens eine gleichzeitig."""
 
@@ -265,7 +316,9 @@ class Messung:
         if self.proc and self.proc.poll() is None: self.job.update(state='cancelled', text='Messung abgebrochen.'); self.proc.terminate()
 
 
-def handler(bestand: Bestand, page: Path, messung: Messung):
+def handler(bestand: Bestand, page: Path, messung: Messung, baeume: Baumhoehen | None = None):
+    baeume = baeume or Baumhoehen()
+
     class H(BaseHTTPRequestHandler):
         protocol_version = 'HTTP/1.1'
 
@@ -297,12 +350,15 @@ def handler(bestand: Bestand, page: Path, messung: Messung):
             if u.path == '/api/sources':
                 return self.json({'server': 'layerland', 'folder': str(bestand.root), 'sources': [{k: v for k, v in s.items() if k[0] != '_'} for s in bestand.scan()]})
             if u.path == '/api/stereo': return self.json(messung.stand())
-            m = re.fullmatch(r'/api/dem/([0-9a-f]{10})', u.path)
+            m = re.fullmatch(r'/api/(?:dem/([0-9a-f]{10})|baeume)', u.path)
             if m:
                 q = parse_qs(u.query)
                 try: box = tuple(float(q[k][0]) for k in ('x0', 'y0', 'x1', 'y1')); w, h = int(q['w'][0]), int(q['h'][0])
                 except (KeyError, ValueError): raise Fehler('Ungültige Anfrage.')
                 if not (all(map(math.isfinite, box)) and box[0] < box[2] and box[1] < box[3] and 1 <= w <= 6000 and 1 <= h <= 6000): raise Fehler('Ungültiger Ausschnitt.')
+                if not m[1]:
+                    if w > 3000 or h > 3000: raise Fehler('Ungültiger Ausschnitt.')
+                    return self.send(200, baeume.cut(box, w, h).tobytes(), 'application/octet-stream')
                 return self.send(200, bestand.cut(m[1], box, w, h).astype('<f4').tobytes(), 'application/octet-stream')
             self.json({'error': 'Nicht gefunden.'}, 404)
 

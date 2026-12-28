@@ -3,7 +3,7 @@ import { PbfReader } from 'pbf';
 import { FetchSource, PMTiles } from 'pmtiles';
 import type { Tags } from './layers';
 import { Frame, latOf, layout, lonOf, mercX, mercY, type Pt } from './geo';
-import { activeLayers, detailOf, type OsmElement } from './osm';
+import { activeLayers, detailOf, raceFromOsm, type OsmElement } from './osm';
 import type { Params } from './params';
 import type { Peak } from './peaks';
 
@@ -51,11 +51,17 @@ export function toTags(layer: string, p: Props, type: number): Tags | null {
     const t: Tags = { [layer === 'building' ? 'building' : 'building:part']: cls || 'yes' };
     if (Number(p.height) > 0) t.height = String(p.height);
     if (Number(p.num_floors) > 0) t['building:levels'] = String(p.num_floors);
+    if (p.roof_shape) {
+      t['roof:shape'] = String(p.roof_shape);
+      if (Number(p.roof_height) > 0) t['roof:height'] = String(p.roof_height);
+      if (p.roof_direction !== undefined) t['roof:direction'] = String(p.roof_direction);
+      if (p.roof_orientation) t['roof:orientation'] = String(p.roof_orientation);
+    }
     return t;
   }
   if (layer === 'segment') {
     if (sub === 'road') return cls ? { highway: cls + (p.subclass === 'link' ? '_link' : '') } : null;
-    const rail: Record<string, string> = { standard_gauge: 'rail', light_rail: 'light_rail', narrow_gauge: 'narrow_gauge', funicular: 'funicular' };
+    const rail: Record<string, string> = { standard_gauge: 'rail', light_rail: 'light_rail', narrow_gauge: 'narrow_gauge', funicular: 'funicular', tram: 'tram' };
     return sub === 'rail' && rail[cls] && !flags(p.rail_flags).some((f) => f.values?.some((v) => /disused|abandoned/.test(v))) ? { railway: rail[cls] } : null;
   }
   if (layer === 'water') {
@@ -64,6 +70,18 @@ export function toTags(layer: string, p: Props, type: number): Tags | null {
     const t: Tags = { waterway: cls }, tunnel = srcTag(p, 'tunnel');
     if (tunnel) t.tunnel = tunnel;
     return t;
+  }
+  if (layer === 'infrastructure') {
+    const width: Tags = Number(p.width) > 0 ? { width: String(p.width) } : {};
+    if (sub === 'bridge') {
+      // Brückenabschnitte liegen hier als eigene Linien vor; `only` = nur Fahrbahn, die Straße selbst kommt aus den Verkehrsdaten
+      const highway = srcTag(p, 'highway'), railway = srcTag(p, 'railway');
+      return type === 2 && cls !== 'bridge_support' && (highway || railway) ? { bridge: 'only', ...(highway ? { highway } : { railway: railway! }), ...(srcTag(p, 'service') && { service: srcTag(p, 'service')! }) } : null;
+    }
+    if (sub === 'airport') return type === 3 && cls === 'apron' ? { aeroway: 'apron' } : type === 2 && /^(runway|taxiway)$/.test(cls) ? { aeroway: cls, ...width } : null;
+    if (sub === 'aerialway') return type === 2 ? { aerialway: cls } : null;
+    if (sub === 'pier' || cls === 'breakwater') return type === 1 ? null : { man_made: sub === 'pier' ? 'pier' : 'breakwater', ...width, ...(type === 3 && { area: 'yes' }) };
+    return type === 3 && cls === 'parking' ? { amenity: 'parking' } : null;
   }
   if (type !== 3) return null;
   if (layer === 'land') return LAND[cls] ? { [LAND[cls][0]]: LAND[cls][1] } : null;
@@ -124,7 +142,7 @@ export function stitch(parts: Pt[][], tol = 2e-5): Pt[][] | null {
   return line.length > 1 ? [line] : null;
 }
 const cache = new Map<string, Promise<Piece[]>>();
-const WANT: Record<Theme, string[]> = { buildings: ['building', 'building_part'], transportation: ['segment'], base: ['water', 'land', 'land_use'] };
+const WANT: Record<Theme, string[]> = { buildings: ['building', 'building_part'], transportation: ['segment'], base: ['water', 'land', 'land_use', 'infrastructure'] };
 
 function tile(a: PMTiles, theme: Theme, z: number, x: number, y: number): Promise<Piece[]> {
   const key = `${theme}/${z}/${x}/${y}`;
@@ -180,6 +198,33 @@ function tile(a: PMTiles, theme: Theme, z: number, x: number, y: number): Promis
   return t;
 }
 
+const FREEMAP = 'https://tiles.openfreemap.org/planet';
+export const RACE_CREDIT = 'Rennstrecken: OpenFreeMap © OpenMapTiles, Daten von OpenStreetMap, https://openfreemap.org';
+let freemap: Promise<string> | undefined;
+/** Rennstrecken fehlen in Overture. Die Kacheln von OpenFreeMap (OpenStreetMap-Daten) führen sie als eigene Straßenklasse. */
+export async function loadRaceways(p: Params): Promise<OsmElement[]> {
+  try {
+    const url = await (freemap ??= fetch(FREEMAP, { signal: AbortSignal.timeout(10000) }).then(async (r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return ((await r.json()) as { tiles: string[] }).tiles[0]; }).catch((e) => { freemap = undefined; throw e; }));
+    const F = new Frame(p), L = layout(p), [s, w, n, e] = F.geoBounds(L.width * 1.02, L.height * 1.02), out: OsmElement[] = [];
+    for (let z = 14; z >= 10; z--) {
+      const size = WORLD / 2 ** z, x0 = Math.floor((mercX(w) + WORLD / 2) / size), x1 = Math.floor((mercX(e) + WORLD / 2) / size), y0 = Math.floor((WORLD / 2 - mercY(n)) / size), y1 = Math.floor((WORLD / 2 - mercY(s)) / size);
+      if ((x1 - x0 + 1) * (y1 - y0 + 1) > 36 && z > 10) continue;
+      const jobs: Promise<void>[] = [];
+      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) jobs.push((async () => {
+        const r = await fetch(url.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y)), { signal: AbortSignal.timeout(15000) }); if (r.status === 404 || r.status === 204) return; if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const T = new VectorTile(new PbfReader(new Uint8Array(await r.arrayBuffer()))).layers.transportation;
+        for (let i = 0; i < (T?.length ?? 0); i++) {
+          const f = T.feature(i), q = f.properties, E = f.extent; if (q.class !== 'raceway' || f.type !== 2) continue;
+          const lines = f.loadGeometry().flatMap((l) => clipLine(l.map((c): Pt => [c.x, c.y]), E)).map((l) => l.map(([u, v]): Pt => [lonOf(-WORLD / 2 + (x + u / E) * size), latOf(WORLD / 2 - (y + v / E) * size)]));
+          if (lines.length) out.push({ type: 'way', id: -1 - out.length, tags: { highway: 'raceway', ...(q.brunnel === 'bridge' && { bridge: 'yes' }), ...(q.brunnel === 'tunnel' && { tunnel: 'yes' }) }, lines });
+        }
+      })());
+      await Promise.all(jobs); break;
+    }
+    return out;
+  } catch (e) { console.warn('OpenFreeMap', e); return raceFromOsm(p); }
+}
+
 const PEAK_TILES = 160;
 /** Gipfel mit bekannter Höhe; sie stehen nur in der feinsten Zoomstufe. null = Ausschnitt zu groß. */
 export async function loadPeaks(p: Params): Promise<Peak[] | null> {
@@ -197,7 +242,7 @@ export async function loadPeaks(p: Params): Promise<Peak[] | null> {
 
 export async function loadOverture(p: Params, progress: (s: string, f: number) => void): Promise<OsmElement[]> {
   const F = new Frame(p), L = layout(p), ids = activeLayers(p, F.n).map((l) => l.id);
-  const themes = (Object.keys(THEMES) as Theme[]).filter((t) => (t === 'buildings' ? ids.includes('building') : t === 'transportation' ? ids.includes('road') || ids.includes('rail') : ids.some((i) => !['building', 'road', 'rail'].includes(i))));
+  const themes = (Object.keys(THEMES) as Theme[]).filter((t) => (t === 'buildings' ? ids.includes('building') : t === 'transportation' ? ids.some((i) => ['road', 'rail', 'tram'].includes(i)) : (p.bridges && p.terrain) || ids.some((i) => !['building', 'raceway', 'road', 'rail', 'tram'].includes(i))));
   if (!themes.length) return [];
   const [s, w, n, e] = F.geoBounds(L.width * 1.02, L.height * 1.02);
   const jobs: { theme: Theme; z: number; x: number; y: number }[] = [];

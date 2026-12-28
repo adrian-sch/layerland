@@ -1,6 +1,9 @@
 import { LAYERS, autoRoadDetail, type Tags } from './layers';
 import { Frame, bboxOf, inRing, layout, signedArea, simplify, type BBox, type Pt } from './geo';
 import type { Params } from './params';
+import { roofOf, type Roof } from './roofs';
+import type { Landmark } from './landmarks';
+import type { Deck, Span } from './bridges';
 
 interface LL { lat: number; lon: number }
 export interface OsmElement {
@@ -10,9 +13,9 @@ export interface OsmElement {
   members?: { type: string; role: string; geometry?: (LL | null)[] }[];
 }
 /** Fläche: Ringe nach Gerade-Ungerade-Regel; bei nur einem Ring gegen den Uhrzeigersinn. */
-export interface Area { rings: Pt[][]; /** aus mehreren Kacheln: einzeln auswerten, dann vereinigen */ parts?: Pt[][][]; bbox: BBox; height?: number }
+export interface Area { rings: Pt[][]; /** aus mehreren Kacheln: einzeln auswerten, dann vereinigen */ parts?: Pt[][][]; bbox: BBox; height?: number; roof?: Roof; landmark?: Landmark }
 export interface Line { pts: Pt[]; width: number; bbox: BBox; /** Bach */ minor?: boolean }
-export interface Features { areas: Record<string, Area[]>; lines: Record<string, Line[]>; notes: string[] }
+export interface Features { areas: Record<string, Area[]>; lines: Record<string, Line[]>; notes: string[]; /** Brücken aus den Kartendaten und die daraus gebauten Fahrbahnen */ spans?: Span[]; decks?: Deck[] }
 
 export const MAX_BUILDING_SCALE = 60000;
 const SERVERS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
@@ -67,6 +70,19 @@ async function runQuery(q: string, note: (s: string) => void): Promise<OsmElemen
     } finally { clearTimeout(timer); }
   }
   throw new Error(`OpenStreetMap-Daten konnten nicht geladen werden: ${last}. Später erneut versuchen oder den Ausschnitt verkleinern.`);
+}
+
+/** Rennstrecken direkt von OpenStreetMap; nur Reserve, weil die Server oft überlastet sind. */
+export async function raceFromOsm(p: Params): Promise<OsmElement[]> {
+  const F = new Frame(p), L = layout(p), box = F.geoBounds(L.width * 1.02, L.height * 1.02).map((v) => v.toFixed(5)).join(','), q = `[out:json][timeout:15];way["highway"="raceway"](${box});out tags geom;`;
+  if (cache.has(q)) return cache.get(q)!;
+  let last: unknown;
+  for (const url of SERVERS) try {
+    const r = await fetch(url, { method: 'POST', body: new URLSearchParams({ data: q }), signal: AbortSignal.timeout(15000) }); if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const j = await r.json() as { elements: OsmElement[]; remark?: string }; if (j.remark && /error/i.test(j.remark)) throw new Error(j.remark);
+    cache.set(q, j.elements); return j.elements;
+  } catch (e) { last = e; }
+  throw last;
 }
 
 export async function loadOsm(p: Params, progress: (s: string, f: number) => void): Promise<OsmElement[]> {
@@ -198,7 +214,7 @@ export function extract(p: Params, els: OsmElement[], fine = false): Features {
   const ll = (r: Pt[]) => r.map(([x, y]) => F.toModel(x, y));
   const conv = (g?: (LL | null)[]): Pt[] => (g ?? []).filter((q): q is LL => !!q).map((q) => F.toModel(q.lon, q.lat));
   const ringOf = (r: Pt[]) => { const s = simplify(r, TOL).slice(0, -1); return s.length < 3 ? null : signedArea(s) < 0 ? s.reverse() : s; };
-  const parts: Area[] = [], coast: Pt[][] = [];
+  const parts: Area[] = [], coast: Pt[][] = [], spans: Span[] = [];
 
   for (const el of els) {
     const t = el.tags;
@@ -219,7 +235,7 @@ export function extract(p: Params, els: OsmElement[], fine = false): Features {
         if (rings.length && rings.reduce((s, r) => Math.max(s, signedArea(r)), 0) >= (fine ? 0.01 : MIN_AREA[l.id] ?? 0.3)) {
           const a: Area = { rings, bbox: bboxOf(rings.flat()) };
           if (pieces && pieces.length > 1) a.parts = pieces;
-          if (l.id === 'building') a.height = buildingHeight(t);
+          if (l.id === 'building') { a.height = buildingHeight(t); if (p.roofs !== 'flat') a.roof = roofOf(t, a.height, p.roofs === 'guess'); }
           (l.id === 'building' && !t.building ? parts : areas[l.id]).push(a);
         }
         continue;
@@ -229,7 +245,9 @@ export function extract(p: Params, els: OsmElement[], fine = false): Features {
       const s = l.line?.(t, d, F.n);
       if (s) {
         pts ??= (el.lines ? el.lines.map(ll) : [conv(el.geometry)]).map((q) => simplify(q, TOL));
-        for (const q of pts) if (q.length > 1) lines[l.id].push({ pts: q, width: Math.max((s.width * 1000) / F.n, (l.minWidth ?? 0.6) * s.weight), bbox: bboxOf(q), ...(t.waterway === 'stream' && { minor: true }) });
+        const width = Math.max((s.width * 1000) / F.n, (l.minWidth ?? 0.6) * s.weight);
+        if (p.bridges && t.bridge && t.bridge !== 'no' && l.id !== 'lift') for (const q of pts) if (q.length > 1) spans.push({ layer: l.id, pts: q, width });
+        if (t.bridge !== 'only') for (const q of pts) if (q.length > 1) lines[l.id].push({ pts: q, width, bbox: bboxOf(q), ...(t.waterway === 'stream' && { minor: true }) });
       }
     }
   }
@@ -237,7 +255,10 @@ export function extract(p: Params, els: OsmElement[], fine = false): Features {
     // Besteht ein Gebäude aus Teilen mit eigenen Höhen, ersetzt deren Summe den Gesamtumriss.
     areas.building = areas.building.filter((o) => {
       let sum = 0;
+      const size = Math.max(...o.rings.map(signedArea)), m = o.rings[0].reduce((s, v) => [s[0] + v[0] / o.rings[0].length, s[1] + v[1] / o.rings[0].length] as Pt, [0, 0] as Pt);
       for (const q of parts) {
+        // Doppelt erfasst: Ein mindestens gleich hoher Gebäudeteil umschließt den Umriss, etwa ein Kasten in einer Turmspitze
+        if (q.roof && q.height! >= o.height! * 0.99 && q.bbox.x0 <= o.bbox.x0 + 0.1 && q.bbox.x1 >= o.bbox.x1 - 0.1 && q.bbox.y0 <= o.bbox.y0 + 0.1 && q.bbox.y1 >= o.bbox.y1 - 0.1 && signedArea(q.rings[0]) > size * 0.95 && inRing(m[0], m[1], q.rings[0])) return false;
         if (q.bbox.x0 < o.bbox.x0 - 0.1 || q.bbox.x1 > o.bbox.x1 + 0.1 || q.bbox.y0 < o.bbox.y0 - 0.1 || q.bbox.y1 > o.bbox.y1 + 0.1) continue;
         const r = q.rings[0], c = r.reduce((m, v) => [m[0] + v[0] / r.length, m[1] + v[1] / r.length] as Pt, [0, 0] as Pt);
         if (o.rings.some((R) => inRing(c[0], c[1], R))) sum += signedArea(r);
@@ -251,5 +272,5 @@ export function extract(p: Params, els: OsmElement[], fine = false): Features {
     const sea = seaFromCoast(coast, b).map((r) => (same(r[0], r[r.length - 1]) ? r : [...r, r[0]])).map(ringOf).filter((r): r is Pt[] => !!r);
     if (sea.length) areas.water.push({ rings: sea, bbox: bboxOf(sea.flat()) });
   }
-  return { areas, lines, notes };
+  return { areas, lines, notes, spans };
 }

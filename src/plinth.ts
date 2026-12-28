@@ -3,7 +3,7 @@ import type { Font } from 'opentype.js';
 import { bboxOf, layout, type BBox, type Pt, type Tile } from './geo';
 import type { Params } from './params';
 
-/** Untersetzer bzw. Sockel mit Beschriftung; nur für Modelle aus einer einzigen Fliese. */
+/** Untersetzer bzw. Sockel mit Beschriftung; nur für Modelle aus einer einzigen Kachel. */
 export const hasPlinth = (p: Params) => p.plinth !== 'none' && layout(p).tiles.length === 1;
 export const plinthLift = (p: Params) => (hasPlinth(p) ? p.plinthHeight : 0);
 

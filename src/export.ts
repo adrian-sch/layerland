@@ -28,7 +28,7 @@ export function toStl(b: Body): Uint8Array<ArrayBuffer> {
 }
 
 type Chunk = Uint8Array<ArrayBuffer>;
-/** ZIP, das Datei für Datei gefüllt wird, damit nie alle Fliesen gleichzeitig unkomprimiert im Speicher liegen. */
+/** ZIP, das Datei für Datei gefüllt wird, damit nie alle Kacheln gleichzeitig unkomprimiert im Speicher liegen. */
 export class ZipWriter {
   private parts: Chunk[] = [];
   private zip = new Zip((err, c) => { if (err) throw err; this.parts.push(c as Chunk); });

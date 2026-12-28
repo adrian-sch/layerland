@@ -25,7 +25,7 @@ export const overlaps = (a: BBox, b: BBox, m = 0) => a.x0 <= b.x1 + m && a.x1 >=
 
 const SQ3 = Math.sqrt(3);
 
-/** Fliesenraster in Modell-Millimetern, Ursprung in der Mitte, y zeigt nach Norden. Zeile A liegt oben. */
+/** Kachelraster in Modell-Millimetern, Ursprung in der Mitte, y zeigt nach Norden. Zeile A liegt oben. */
 export function layout(p: Params): { width: number; height: number; tiles: Tile[] } {
   const cols = p.shape === 'circle' ? 1 : Math.max(1, Math.round(p.cols));
   const rows = p.shape === 'circle' ? 1 : Math.max(1, Math.round(p.rows));
@@ -59,6 +59,29 @@ export function layout(p: Params): { width: number; height: number; tiles: Tile[
   return { width, height, tiles };
 }
 const rowName = (r: number): string => (r >= 26 ? rowName(Math.floor(r / 26) - 1) : '') + String.fromCharCode(65 + (r % 26));
+
+export type Side = 'n' | 'e' | 's' | 'w';
+export const MAX_TILES = 12;
+/** Fügt an einer Seite eine Reihe oder Spalte an (`by` = 1) oder nimmt sie weg (−1). Maßstab und übrige Kacheln bleiben, wo sie sind; der Ausschnitt wächst. */
+export function grow(p: Params, side: Side, by: 1 | -1): Pick<Params, 'cols' | 'rows' | 'groundWidth' | 'lat' | 'lon'> | null {
+  const row = side === 'n' || side === 's', count = (row ? p.rows : p.cols) + by;
+  if (p.shape === 'circle' || count < 1 || count > MAX_TILES) return null;
+  const F = new Frame(p), next = { ...p, [row ? 'rows' : 'cols']: count }, a = layout(p), b = layout(next), groundWidth = (F.n * b.width) / 1000;
+  if (groundWidth > 400000 || groundWidth < 200) return null;
+  // Eine Kachel, die es vorher und nachher gibt, hält die Lage fest
+  const r = side === 'n' && by < 0 ? 1 : 0, c = side === 'w' && by < 0 ? 1 : 0, find = (l: typeof a, i: number, j: number) => l.tiles.find((t) => t.row === i && t.col === j)!;
+  const old = find(a, r, c), now = find(b, r + (side === 'n' ? by : 0), c + (side === 'w' ? by : 0)), [lon, lat] = F.toLonLat(old.cx - now.cx, old.cy - now.cy);
+  return { cols: next.cols, rows: next.rows, groundWidth, lat, lon };
+}
+
+/** Ändert Breite oder Höhe der Rechteck-Kacheln durch Ziehen an einer Seite; Maßstab und gegenüberliegende Seite bleiben. `size` = neues Kachelmaß in mm */
+export function stretch(p: Params, side: Side, size: number): Partial<Params> | null {
+  if (p.shape !== 'rect') return null;
+  const across = side === 'e' || side === 'w', v = Math.max(20, Math.min(500, Math.round(size))), key = across ? 'tileW' : 'tileH', F = new Frame(p), a = layout(p), b = layout({ ...p, [key]: v }), groundWidth = (F.n * b.width) / 1000;
+  if (groundWidth > 400000 || groundWidth < 200) return null;
+  const dx = (b.width - a.width) / 2, dy = (b.height - a.height) / 2, [lon, lat] = F.toLonLat(side === 'e' ? dx : side === 'w' ? -dx : 0, side === 'n' ? dy : side === 's' ? -dy : 0);
+  return { [key]: v, groundWidth, lat, lon };
+}
 
 /** Umrechnung geografisch <-> Modell-mm (lokal skalierter Mercator, damit winkeltreu). */
 export class Frame {

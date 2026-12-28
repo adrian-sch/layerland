@@ -2,7 +2,7 @@ import { addPeaks, repairField, stretchPeaks } from '../src/peaks';
 import { hasPlinth, subline } from '../src/plinth';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Frame, layout, signedArea, type Pt } from '../src/geo';
+import { Frame, grow, layout, signedArea, type Pt, type Side } from '../src/geo';
 import { assemble, buildQueries, buildingHeight, seaFromCoast } from '../src/osm';
 import { joinLines, thinLines } from '../src/generalize';
 import { despike, type Field } from '../src/terrain';
@@ -13,7 +13,7 @@ import { cityPreset, mountainPreset } from '../src/params';
 const box = { x0: 0, y0: 0, x1: 10, y1: 10 };
 const net = (rings: Pt[][]) => Math.abs(rings.map((r) => signedArea(r)).reduce((a, b) => a + b, 0));
 
-test('4×6 Fliesen zu 15 cm', () => {
+test('4×6 Kacheln zu 15 cm', () => {
   const L = layout({ ...cityPreset(), cols: 4, rows: 6 });
   assert.deepEqual([L.width, L.height, L.tiles.length, L.tiles[0].name, L.tiles[23].name], [600, 900, 24, 'A1', 'F4']);
 });
@@ -131,5 +131,17 @@ test('Sockel: Koordinatenzeile', () => {
   assert.equal(subline({ ...p, plinthSub: 'coords' }), '50.9750° S  73.0350° W');
   assert.equal(subline({ ...p, plinthSub: 'dms' }), '50°58′30″ S  73°02′06″ W');
   assert.equal(subline({ ...p, lat: 9.99999, plinthSub: 'dms' }).split('  ')[0], '10°00′00″ N');
-  assert.equal(hasPlinth({ ...p, plinth: 'rim' }), false); // 2 × 2 Fliesen
+  assert.equal(hasPlinth({ ...p, plinth: 'rim' }), false); // 2 × 2 Kacheln
+});
+
+test('Reihen und Spalten anfügen: Ausschnitt wächst, vorhandene Kacheln bleiben liegen', () => {
+  for (const shape of ['rect', 'hex'] as const) for (const side of ['n', 'e', 's', 'w'] as Side[]) {
+    const p = { ...cityPreset(), shape, cols: 3, rows: 2, tileH: 100, rotation: 25 }, c = grow(p, side, 1)!, q = { ...p, ...c }, F = new Frame(p), G = new Frame(q);
+    assert.equal(q.cols * q.rows, side === 'n' || side === 's' ? 9 : 8); assert.ok(Math.abs(F.n - G.n) < 1e-6 * F.n);
+    const at = (f: Frame, P: typeof p, r: number, k: number) => { const t = layout(P).tiles.find((x) => x.row === r && x.col === k)!; return f.toLonLat(t.cx, t.cy); };
+    const [a, b] = [at(F, p, 0, 1), at(G, q, side === 'n' ? 1 : 0, side === 'w' ? 2 : 1)], mm = F.toModel(b[0], b[1]), was = F.toModel(a[0], a[1]);
+    assert.ok(Math.hypot(mm[0] - was[0], mm[1] - was[1]) < 0.05, `${shape} ${side}`);
+    const back = { ...q, ...grow(q, side, -1)! }; assert.equal(back.cols, p.cols); assert.equal(back.rows, p.rows); assert.ok(Math.abs(back.lat - p.lat) < 1e-6 && Math.abs(back.lon - p.lon) < 1e-6, `${shape} ${side} zurück`);
+  }
+  assert.equal(grow({ ...cityPreset(), cols: 1 }, 'e', -1), null); assert.equal(grow({ ...cityPreset(), cols: 12 }, 'w', 1), null); assert.equal(grow({ ...cityPreset(), shape: 'circle' }, 'n', 1), null);
 });

@@ -11,7 +11,7 @@ export interface Params {
   rotation: number;
   shape: Shape;
   cols: number; rows: number;
-  /** Fliesenmaß in mm; bei Sechseck/Kreis zählt nur tileW (Schlüsselweite/Durchmesser) */
+  /** Kachelmaß in mm; bei Sechseck/Kreis zählt nur tileW (Schlüsselweite/Durchmesser) */
   tileW: number; tileH: number;
   gap: number;
   base: number;
@@ -25,7 +25,17 @@ export interface Params {
   /** fehlende Felsgipfel nach bekannten Gipfelhöhen ergänzen */
   peaks: boolean;
   buildingMult: number;
+  /** Dachformen: aus den Kartendaten, zusätzlich angenommene Satteldächer oder alles flach */
+  roofs: 'data' | 'guess' | 'flat';
+  /** Wahrzeichen als 3D-Modell aus dem 3D Model Repository */
+  landmarks: boolean;
+  /** Brücken als erhöhte, massive Fahrbahn statt durch das Tal */
+  bridges: boolean;
   minBuilding: number;
+  /** Düsendurchmesser in mm: legt fest, was zu fein zum Drucken ist */
+  nozzle: number;
+  /** zu feine Häuser und Linien nur melden oder auf druckbare Breite bringen */
+  fine: 'warn' | 'thicken';
   /** 0 = automatisch nach Maßstab, sonst 1–7 */
   roadDetail: number;
   source: 'overture' | 'osm';
@@ -38,6 +48,8 @@ export interface Params {
   trees: 'off' | 'auto' | 'rough' | 'blobs';
   /** Kronendurchmesser in mm */
   treeSize: number;
+  /** Standort und Höhe der Bäume: gemessen (Meta-Karte über den Server) oder geschätzt, nur auf Waldflächen */
+  treeSource: 'measured' | 'forest';
   treeDensity: 'loose' | 'medium' | 'dense';
   tours: Tour[];
   tourWidth: number;
@@ -68,17 +80,17 @@ const layerSet = (...on: string[]) =>
   Object.fromEntries(LAYERS.map((l) => [l.id, { on: on.includes(l.id), color: l.color, relief: l.relief }]));
 
 const COMMON = {
-  rotation: 0, shape: 'rect' as Shape, tileW: 150, tileH: 150, gap: 0.2, base: 3, clampSea: true, dem: 'auto', peaks: false, trees: 'off' as const, treeSize: 2.4, treeDensity: 'medium' as const, ...PLINTH,
-  buildingMult: 1, minBuilding: 0.8, roadDetail: 0, source: 'overture' as const, simplifyMap: 'auto' as const, colorDepth: 0.8, tourWidth: 1.2, tourRelief: 0.8, mono: false, monoColor: '#f3f2ee', tourFit: 0.15, tours: [] as Tour[],
+  rotation: 0, shape: 'rect' as Shape, tileW: 150, tileH: 150, gap: 0.2, base: 3, clampSea: true, dem: 'auto', peaks: false, trees: 'off' as const, treeSource: 'measured' as const, treeSize: 2.4, treeDensity: 'medium' as const, ...PLINTH,
+  buildingMult: 1, roofs: 'data' as const, landmarks: true, bridges: true, minBuilding: 0.8, nozzle: 0.4, fine: 'warn' as const, roadDetail: 0, source: 'overture' as const, simplifyMap: 'auto' as const, colorDepth: 0.8, tourWidth: 1.2, tourRelief: 0.8, mono: false, monoColor: '#f3f2ee', tourFit: 0.15, tours: [] as Tour[],
 };
 export const cityPreset = (): Params => ({
   ...COMMON, lat: 47.9959, lon: 7.8522, groundWidth: 2400, cols: 2, rows: 2, terrain: true, zMult: 1, smooth: 1.5,
-  resolution: 0.6, baseColor: '#c9c4b8', layers: layerSet('building', 'road', 'rail', 'water', 'green', 'forest'),
+  resolution: 0.6, baseColor: '#c9c4b8', layers: layerSet('building', 'raceway', 'road', 'rail', 'runway', 'pier', 'water', 'green', 'forest'),
 });
 /** Stil „Region“: runde Karte in vier Farben: Creme, Anthrazit, Petrol, Waldgrün */
 export const overviewPreset = (): Params => {
-  const layers = layerSet('building', 'road', 'rail', 'water', 'green', 'forest');
-  const look: Record<string, [string, number]> = { building: ['#ece4d4', 0], road: ['#3b4046', 0.3], rail: ['#3b4046', 0.3], water: ['#1f6478', -0.6], forest: ['#5c7a5e', 0.2], green: ['#5c7a5e', 0.2] };
+  const layers = layerSet('building', 'raceway', 'road', 'rail', 'runway', 'pier', 'water', 'green', 'forest');
+  const look: Record<string, [string, number]> = { building: ['#ece4d4', 0], road: ['#3b4046', 0.3], rail: ['#3b4046', 0.3], tram: ['#3b4046', 0.3], runway: ['#3b4046', 0.3], pier: ['#ece4d4', 0.3], water: ['#1f6478', -0.6], forest: ['#5c7a5e', 0.2], green: ['#5c7a5e', 0.2] };
   for (const [id, [color, relief]] of Object.entries(look)) layers[id] = { on: true, color, relief };
   return {
     ...COMMON, lat: 51.39, lon: 7.455, groundWidth: 8600, shape: 'circle', tileW: 220, tileH: 220, cols: 1, rows: 1, terrain: true, zMult: 2.5, smooth: 0.8,
@@ -87,5 +99,5 @@ export const overviewPreset = (): Params => {
 };
 export const mountainPreset = (): Params => ({
   ...COMMON, lat: 47.4211, lon: 10.9853, groundWidth: 16000, cols: 2, rows: 2, terrain: true, peaks: true, zMult: 1.5, smooth: 0,
-  resolution: 0.5, baseColor: '#b5ab97', layers: layerSet('water', 'glacier', 'rock', 'forest'),
+  resolution: 0.5, baseColor: '#b5ab97', layers: layerSet('raceway', 'water', 'glacier', 'rock', 'forest'),
 });

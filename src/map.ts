@@ -1,6 +1,6 @@
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Frame, layout, type Pt } from './geo';
+import { Frame, grow, layout, stretch, type Pt, type Side } from './geo';
 import type { Params } from './params';
 import { coverageTile, FINE, mhSources, type LocalSource } from './dem';
 
@@ -36,12 +36,18 @@ const Coverage = L.GridLayer.extend({
 const ACCENT = '#b8225c';
 const icon = (cls: string, title: string) => L.divIcon({ className: '', html: `<div class="handle ${cls}" title="${title}"></div>`, iconSize: [28, 28], iconAnchor: [14, 14] });
 
+const SIDES: Record<Side, [string, string]> = { n: ['Reihe oben', '0 -1'], s: ['Reihe unten', '0 1'], w: ['Spalte links', '-1 0'], e: ['Spalte rechts', '1 0'] };
+
 export class MapView {
   readonly map: L.Map;
   private frame = L.featureGroup();
   private tours = L.featureGroup();
   private center: L.Marker;
   private corner: L.Marker;
+  private turn: L.Marker;
+  private stem = L.polyline([], { color: ACCENT, weight: 2, interactive: false });
+  private sides = new Map<Side, { m: L.Marker; plus: HTMLButtonElement; minus: HTMLButtonElement }>();
+  private edges = new Map<Side, L.Marker>();
   private p!: Params;
   private coverage = L.layerGroup();
   private outlines = L.featureGroup();
@@ -56,6 +62,8 @@ export class MapView {
     (location.protocol === 'file:' ? topo : osm).addTo(this.map);
     L.control.layers({ Straßenkarte: osm, 'Topografische Karte': topo }, undefined, { position: 'topright' }).addTo(this.map);
     L.control.scale({ imperial: false, position: 'bottomright' }).addTo(this.map);
+    // Muss vor den Gruppen dran sein: Die erste Linie meldet Leaflets Zeichenebene an, und die Gruppen brauchen sie beim Laden.
+    this.stem.addTo(this.map);
     this.tours.addTo(this.map); this.frame.addTo(this.map);
     this.center = L.marker([0, 0], { draggable: true, icon: icon('move', 'Ausschnitt verschieben'), zIndexOffset: 1000, alt: 'Ausschnitt verschieben' }).addTo(this.map);
     this.corner = L.marker([0, 0], { draggable: true, icon: icon('size', 'Größe ändern'), zIndexOffset: 1000, alt: 'Größe des Ausschnitts ändern' }).addTo(this.map);
@@ -66,6 +74,50 @@ export class MapView {
       this.onChange({ groundWidth: Math.max(200, Math.min(400000, this.p.groundWidth * f)) });
     });
     this.corner.on('dragend', () => this.update(this.p));
+    this.turn = L.marker([0, 0], { draggable: true, icon: icon('turn', 'Ausschnitt drehen (mit Umschalttaste in 15°-Schritten)'), zIndexOffset: 1100, alt: 'Ausschnitt drehen' }).addTo(this.map);
+    this.turn.bindTooltip('', { direction: 'top', offset: [0, -14], className: 'turn-label' });
+    this.turn.on('drag', (e) => {
+      const o = this.map.latLngToLayerPoint([this.p.lat, this.p.lon]), q = this.map.latLngToLayerPoint(this.turn.getLatLng()), a = (Math.atan2(q.x - o.x, o.y - q.y) * 180) / Math.PI;
+      const step = ((e as unknown as { originalEvent?: MouseEvent }).originalEvent)?.shiftKey ? 15 : 1, s = Math.round(a / step) * step, right = Math.round(a / 90) * 90;
+      // rastet an den Himmelsrichtungen leicht ein
+      const rotation = Math.abs(a - right) < 2.5 ? right : s;
+      this.onChange({ rotation: rotation === -180 ? 180 : rotation });
+      this.turn.setTooltipContent(`${rotation === -180 ? 180 : rotation}°`).openTooltip();
+    });
+    // Leaflet beginnt mit gedrückter Umschalttaste kein Ziehen, sondern einen Zoomrahmen; hier soll sie nur die Schrittweite ändern
+    const shiftDown = (e: MouseEvent) => {
+      if (!e.shiftKey) return;
+      e.stopImmediatePropagation(); e.preventDefault();
+      e.target!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: e.button, clientX: e.clientX, clientY: e.clientY, view: window }));
+    };
+    this.map.whenReady(() => this.turn.getElement()?.addEventListener('mousedown', shiftDown, true));
+    this.turn.on('dragend', () => { this.turn.closeTooltip(); this.update(this.p); });
+    for (const side of Object.keys(SIDES) as Side[]) {
+      const box = document.createElement('div'), button = (by: 1 | -1) => {
+        const b = document.createElement('button'), [what] = SIDES[side]; b.type = 'button'; b.textContent = by > 0 ? '+' : '−';
+        b.title = by > 0 ? `${what} hinzufügen, der Ausschnitt wächst` : `${what} entfernen`; b.setAttribute('aria-label', b.title);
+        b.onclick = () => { const c = grow(this.p, side, by); if (c) { this.onChange(c); this.reveal(); } }; box.append(b); return b;
+      };
+      box.className = `grow ${side}`; const minus = button(-1), plus = button(1);
+      L.DomEvent.disableClickPropagation(box); L.DomEvent.disableScrollPropagation(box);
+      const m = L.marker([0, 0], { icon: L.divIcon({ className: 'grow-icon', html: box, iconSize: [52, 26], iconAnchor: [26, 13] }), keyboard: false, interactive: false, zIndexOffset: 900 }).addTo(this.map);
+      this.sides.set(side, { m, plus, minus });
+    }
+    for (const side of Object.keys(SIDES) as Side[]) {
+      const across = side === 'e' || side === 'w', name = across ? 'Breite der Kacheln ändern' : 'Länge der Kacheln ändern';
+      const m = L.marker([0, 0], { draggable: true, icon: icon(`edge ${across ? 'v' : 'h'}`, name), zIndexOffset: 950, alt: name }).addTo(this.map);
+      m.bindTooltip('', { direction: 'top', offset: [0, -14], className: 'turn-label' });
+      m.on('drag', () => {
+        const c = m.getLatLng(), lay = layout(this.p), [x, y] = new Frame(this.p).toModel(c.lng, c.lat), far = across ? (side === 'e' ? x : -x) + lay.width / 2 : (side === 'n' ? y : -y) + lay.height / 2;
+        const n = stretch(this.p, side, far / (across ? this.p.cols : this.p.rows)); if (n) this.onChange(n);
+        const cm = (v: number) => (v / 10).toLocaleString('de-DE', { maximumFractionDigits: 1 });
+        m.setTooltipContent(`Kachel ${cm(this.p.tileW)} × ${cm(this.p.tileH)} cm`).openTooltip();
+      });
+      m.on('dragend', () => { m.closeTooltip(); this.update(this.p); this.reveal(); });
+      this.edges.set(side, m);
+    }
+    // Abstände der Griffe gelten in Bildpunkten, also nach jedem Zoomen neu setzen
+    this.map.on('zoomend viewreset resize', () => this.handles());
     this.frame.on('mousedown', (e) => {
       L.DomEvent.stop((e as L.LeafletMouseEvent).originalEvent);
       const start = (e as L.LeafletMouseEvent).latlng, from = { lat: this.p.lat, lon: this.p.lon };
@@ -103,13 +155,38 @@ export class MapView {
     }
     this.center.setLatLng([p.lat, p.lon]);
     this.corner.setLatLng(ll([lay.width / 2, -lay.height / 2]));
+    this.handles();
     this.tours.clearLayers();
     for (const t of p.tours) if (t.on) for (const s of t.segments) L.polyline(s.map(([x, y]) => [y, x] as [number, number]), { color: t.color, weight: 4, interactive: false }).addTo(this.tours);
   }
+  /** Setzt Drehgriff und Seitenknöpfe mit festem Abstand neben den Rahmen */
+  private handles() {
+    if (!this.p || !(this.map as unknown as { _loaded?: boolean })._loaded) return;
+    const F = new Frame(this.p), lay = layout(this.p), px = (x: number, y: number) => { const [lon, lat] = F.toLonLat(x, y); return this.map.latLngToLayerPoint([lat, lon]); };
+    const o = px(0, 0), out = (x: number, y: number, by: number) => { const q = px(x, y), d = q.distanceTo(o) || 1; return this.map.layerPointToLatLng(L.point(q.x + ((q.x - o.x) / d) * by, q.y + ((q.y - o.y) / d) * by)); };
+    const w = lay.width / 2, h = lay.height / 2, round = this.p.shape === 'circle', grip = out(0, h, round ? 34 : 72);
+    this.turn.setLatLng(grip); this.stem.setLatLngs([out(0, h, 0), grip]);
+    // Bei sehr kleinem Rahmen lägen die Knöpfe übereinander
+    const small = Math.min(px(w, 0).distanceTo(o), px(0, h).distanceTo(o)) < 26;
+    for (const [side, m] of this.edges) {
+      const [dx, dy] = SIDES[side][1].split(' ').map(Number); m.setLatLng(out(dx * w, -dy * h, 0));
+      const e = m.getElement(); if (e) { e.hidden = this.p.shape !== 'rect' || small; (e.firstElementChild as HTMLElement).style.rotate = `${this.p.rotation}deg`; }
+    }
+    for (const [side, { m, plus, minus }] of this.sides) {
+      const [dx, dy] = SIDES[side][1].split(' ').map(Number); m.setLatLng(out(dx * w, -dy * h, 30));
+      const e = m.getElement(); if (e) e.hidden = round || small;
+      plus.disabled = !grow(this.p, side, 1); minus.disabled = !grow(this.p, side, -1);
+    }
+  }
   /** Bricht eine laufende Zoom-Animation ab; sonst springt Leaflet an ihrem Ende zurück an den alten Ort. */
   private halt() { (this.map as unknown as { _animatingZoom: boolean })._animatingZoom = false; this.map.getPane('mapPane')!.classList.remove('leaflet-zoom-anim'); }
+  /** Zoomt nur dann neu, wenn Rahmen oder Griffe aus dem Bild geraten sind */
+  private reveal() {
+    const size = this.map.getSize(), all = [this.turn, this.corner, ...[...this.sides.values()].map((s) => s.m)].map((m) => this.map.latLngToContainerPoint(m.getLatLng()));
+    if (all.some((q) => q.x < 26 || q.y < 26 || q.x > size.x - 26 || q.y > size.y - 26)) this.fit();
+  }
   fit() {
     const lay = layout(this.p), b = new Frame(this.p).geoBounds(lay.width, lay.height);
-    this.halt(); this.map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: [40, 40], animate: false });
+    this.halt(); this.map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: [90, 90], animate: false }); this.handles();
   }
 }

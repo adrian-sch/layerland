@@ -7,13 +7,15 @@ import { heightAt, type Field } from './terrain';
 import type { Font } from 'opentype.js';
 import { rasterize, treeBumps, treeShape, treeStyle, type Grid } from './trees';
 import { buildPlinth, hasPlinth } from './plinth';
+import { minBox, roofSolid } from './roofs';
+import { canopyBumps, type Canopy } from './canopy';
 
-export interface Body { id: string; name: string; color: string; /** xyz in mm, relativ zur Fliesenmitte */ pos: Float32Array; tri: Uint32Array }
+export interface Body { id: string; name: string; color: string; /** xyz in mm, relativ zur Kachelmitte */ pos: Float32Array; tri: Uint32Array }
 export type Mode = 'color' | 'single';
 
 const MIN_FEATURE = 0.12; // halbe Mindestbreite von Restflächen (mm); schmaler ist nicht druckbar
 const TOUCH = 0.015; // mm
-const SEAT = 2; // mm: so tief sitzt die Einlege-Tour an ihrer tiefsten Stelle im Gelände
+const SEAT = 2; // mm: so tief sitzt die Einlege-Strecke an ihrer tiefsten Stelle im Gelände
 const UNDER = 0.2; // mm Luft unter dem Einlegeteil, damit es nicht aufsitzt
 const EPS_FLOOR = 0.8; // so viel Boden bleibt unter jeder Vertiefung
 
@@ -65,10 +67,16 @@ export function touchingEdges(pos: Float32Array, tri: Uint32Array): [number, num
 export class ModelBuilder {
   private tours: { id: string; name: string; color: string; lines: Line[] }[];
   treeCount = 0;
-  /** größte Höhe der Einlege-Touren in mm und Anzahl loser Stücke */
+  /** Gebäude, die ein echtes oder angenommenes Dach bekommen haben */
+  roofed = new Set<Area>();
+  /** Gebäude, die in einer berechneten Kachel stehen (geladen werden immer mehr) */
+  built = new Set<Area>();
+  /** Was schmaler ist, als die Düse sauber druckt: Gebäude und Ebenen mit zu dünnen Linien */
+  tooFine = { buildings: new Set<Area>(), lines: new Set<string>() };
+  /** größte Höhe der Einlege-Streckeen in mm und Anzahl loser Stücke */
   insert = { height: 0, pieces: 0 };
   plinthInfo: { cap: number; missing: string[] } | null = null;
-  constructor(private wasm: ManifoldToplevel, private p: Params, private field: Field, private feat: Features, private font?: Font, /** Obergrenze der Rasterpunkte für Bäume je Fliese */ private treeCells = 1_500_000) {
+  constructor(private wasm: ManifoldToplevel, private p: Params, private field: Field, private feat: Features, private font?: Font, /** Obergrenze der Rasterpunkte für Bäume je Kachel */ private treeCells = 1_500_000, /** gemessene Bäume statt geschätzter */ private canopy: Canopy | null = null) {
     const F = new Frame(p);
     this.tours = p.tours.filter((t) => t.on).map((t, i) => ({
       id: `tour${i + 1}`, name: t.name, color: t.color,
@@ -77,7 +85,7 @@ export class ModelBuilder {
     }));
   }
 
-  /** Geschlossener Geländekörper über dem Fliesenbereich, Oberseite = Gelände + Sockel, Unterseite weit unter 0. */
+  /** Geschlossener Geländekörper über dem Kachelbereich, Oberseite = Gelände + Sockel, Unterseite weit unter 0. */
   private terrainSolid(tile: Tile): Manifold {
     const f = this.field, { base } = this.p, low = -60;
     const i0 = Math.max(0, Math.floor((tile.bbox.x0 - f.x0) / f.step + 1e-6) - 1), i1 = Math.min(f.nx - 1, Math.ceil((tile.bbox.x1 - f.x0) / f.step - 1e-6) + 1);
@@ -86,7 +94,7 @@ export class ModelBuilder {
     return this.solidUnder(g, (i, j) => f.z[(j0 + j) * f.nx + i0 + i] + base, low);
   }
 
-  /** Waldoberfläche mit Bäumen über dem Bereich `s`; `room` = Wald ohne Straßen und Häuser, darf über die Fliese hinausreichen. */
+  /** Waldoberfläche mit Bäumen über dem Bereich `s`; `room` = Wald ohne Straßen und Häuser, darf über die Kachel hinausreichen. */
   private treeSolid(tile: Tile, s: CrossSection, room: CrossSection, relief: number, keep: <T extends { delete(): void }>(o: T) => T): Manifold | null {
     const { p, field } = this, style = treeStyle(p);
     if (!style) return null;
@@ -94,8 +102,8 @@ export class ModelBuilder {
     const step = Math.max(0.2, Math.min(0.5, shape.diameter / 8), Math.sqrt(((w + 2 * pad) * (h + 2 * pad)) / this.treeCells));
     const g: Grid = { x0: b.x0 - pad, y0: b.y0 - pad, step, nx: Math.ceil((w + 2 * pad) / step) + 1, ny: Math.ceil((h + 2 * pad) / step) + 1 };
     // Kuppen stehen ganz im Wald, damit am Waldrand keine angeschnittenen Bäume stehen
-    const mask = style === 'blobs' ? rasterize(keep(room.offset(-shape.diameter * 0.42, 'Miter')).toPolygons() as Pt[][], g) : null;
-    const { z, count } = treeBumps(shape, { ...g, x0: g.x0 + tile.cx, y0: g.y0 + tile.cy }, mask);
+    const c = this.canopy, inside = (d: number) => rasterize(keep(room.offset(-d, 'Miter')).toPolygons() as Pt[][], g), at = { ...g, x0: g.x0 + tile.cx, y0: g.y0 + tile.cy };
+    const { z, count } = c ? canopyBumps(c, at, inside(0.15)) : treeBumps(shape, at, style === 'blobs' ? inside(shape.diameter * 0.42) : null);
     if (!count) return null;
     this.treeCount += count;
     return keep(this.solidUnder(g, (i, j) => heightAt(field, g.x0 + i * step + tile.cx, g.y0 + j * step + tile.cy) + p.base + relief + z[j * g.nx + i], -60));
@@ -137,7 +145,7 @@ export class ModelBuilder {
       for (const rings of a.parts ?? [a.rings]) if (rings.length === 1) simple.push(local(rings[0])); else parts.push(keep(CrossSection.evenOdd(rings.map(local))));
     }
     for (const l of lines) if (overlaps(l.bbox, tile.bbox, l.width)) {
-      // Nur die Abschnitte in Fliesennähe übernehmen; lange Wege laufen oft weit hinaus.
+      // Nur die Abschnitte in Kachelnähe übernehmen; lange Wege laufen oft weit hinaus.
       let run: Pt[] = [];
       const flush = () => { if (run.length > 1) lineContours({ ...l, pts: local(run) }, simple); run = []; };
       for (let i = 1; i < l.pts.length; i++) {
@@ -184,7 +192,7 @@ export class ModelBuilder {
       const m = keep(keep(keep(s.extrude(top - seat)).translate(0, 0, seat)).intersect(keep(terrain.translate(0, 0, p.tourRelief))));
       if (m.isEmpty()) continue;
       const slot = keep(s.offset(p.tourFit, 'Miter'));
-      // Ohne den Rand des Schlitzes; der Zuschlag hält Nachbartouren auseinander
+      // Ohne den Rand des Schlitzes; der Zuschlag hält Nachbarstrecken auseinander
       const around: CrossSection = keep(s.offset(2 * p.tourFit + 0.01, 'Miter'));
       used = used ? keep(used.add(around)) : around;
       cuts.push(keep(keep(slot.extrude(top + 200 - floor)).translate(0, 0, floor)));
@@ -196,13 +204,26 @@ export class ModelBuilder {
     return { cuts, parts };
   }
 
+  /** Fehlende Breite eines Gebäudes in mm bis zur druckbaren Wand aus zwei Bahnen; 0 = breit genug oder von gleich hohen Nachbarn gestützt */
+  private missing(tile: Tile, b: Area, raw: CrossSection, all: Area[], keep: <T extends { delete(): void }>(o: T) => T): number {
+    const min = 2 * this.p.nozzle, width = Math.max(...(raw.toPolygons() as Pt[][]).map((r) => 2 * minBox(r).b));
+    if (width >= min - 0.01) return 0;
+    const tol = new Frame(this.p).n / 1000 / this.p.buildingMult; // 1 mm im Druck
+    const near = all.filter((a) => a === b || ((a.height ?? 9) >= (b.height ?? 9) - tol && overlaps(a.bbox, b.bbox, min)));
+    if (near.length > 1) {
+      const u = keep(this.shape(tile, near, [], keep)!.offset(0.03, 'Miter')), wide = keep(keep(u.offset(-min / 2, 'Miter')).offset(min / 2 + 0.02, 'Miter'));
+      if (keep(raw.intersect(wide)).area() > raw.area() * 0.6) return 0;
+    }
+    return min - width;
+  }
+
   build(tile: Tile, mode: Mode): Body[] {
     const { Manifold, CrossSection } = this.wasm, { p, field } = this;
     const bin: { delete(): void }[] = [];
     const keep = <T extends { delete(): void }>(o: T): T => { bin.push(o); return o; };
     try {
       const outline = keep(new CrossSection([tile.poly.map(([x, y]): Pt => [x - tile.cx, y - tile.cy])]));
-      const F = new Frame(p), top = field.max + p.base + 20 + p.treeSize;
+      const F = new Frame(p), thin = 1.1 * p.nozzle, top = Math.max(field.max, ...(this.feat.decks ?? []).map((d) => Math.max(...d.z))) + p.base + 20 + p.treeSize + (this.canopy?.top ?? 0);
       const terrain = keep(this.terrainSolid(tile));
       const block = keep(outline.extrude(top));
       let ground = keep(terrain.intersect(block));
@@ -215,20 +236,56 @@ export class ModelBuilder {
       if (builds.length) {
         const solids: Manifold[] = [], feet: CrossSection[] = [];
         for (const b of builds) {
-          const raw = this.shape(tile, [b], [], keep);
+          let raw = this.shape(tile, [b], [], keep);
           if (!raw) continue;
+          this.built.add(b);
+          const lack = b.landmark ? 0 : this.missing(tile, b, raw, builds, keep);
+          if (lack) { this.tooFine.buildings.add(b); if (p.fine === 'thicken') raw = keep(raw.offset(lack / 2, 'Miter')); }
           // Hauch von Überstand: Gebäude, die sich nur an einer Ecke berühren, ergäben sonst eine nicht-mannigfaltige Kante.
           const cs = keep(keep(raw.offset(TOUCH, 'Miter')).intersect(outline));
           if (cs.isEmpty()) continue;
           feet.push(cs);
+          if (b.landmark) {
+            const { g, z, at } = b.landmark, ground = p.base + heightAt(field, at[0], at[1]);
+            const under = keep(this.solidUnder({ ...g, x0: g.x0 - tile.cx, y0: g.y0 - tile.cy }, (i, j) => ground + z[j * g.nx + i], -60));
+            solids.push(keep(keep(under.intersect(keep(keep(cs.extrude(2000)).translate(0, 0, EPS_FLOOR)))).simplify(0.01)));
+            continue;
+          }
           let lo = Infinity, hi = -Infinity;
           for (const r of b.rings) for (const [x, y] of r) { const h = heightAt(field, x, y); if (h < lo) lo = h; if (h > hi) hi = h; }
           const h = Math.max(((b.height ?? 9) * 1000 * p.buildingMult) / F.n, p.minBuilding);
           const from = Math.max(EPS_FLOOR, p.base + lo - p.colorDepth), to = p.base + Math.max(lo + h, hi + p.minBuilding / 2);
-          solids.push(keep(keep(cs.extrude(to - from)).translate(0, 0, from)));
+          const roofed = b.roof && roofSolid(this.wasm, { base: cs, whole: raw, roof: b.roof, from, ground: p.base + hi, to, mm: (1000 * p.buildingMult) / F.n, flat: 1000 / F.n, rotation: p.rotation }, keep);
+          if (roofed) this.roofed.add(b);
+          solids.push(roofed || keep(keep(cs.extrude(to - from)).translate(0, 0, from)));
         }
         if (solids.length) { buildings = keep(Manifold.union(solids)); claim(keep(CrossSection.union(feet))); }
       }
+
+      // Brücken: massive Wand unter der Fahrbahn, obenauf die Farbe ihrer Ebene
+      const tops = new Map<string, Manifold>(), decks = (this.feat.decks ?? []).filter((d) => overlaps(d.bbox, tile.bbox, d.width));
+      let bridges: Manifold | null = null, decked: CrossSection | null = null;
+      for (const l of LAYERS) {
+        const mine = decks.filter((d) => d.layer === l.id); if (!mine.length || !p.layers[l.id]?.on) continue;
+        const relief = p.layers[l.id].relief, solids: Manifold[] = [];
+        for (const d of mine) for (let i = 1; i < d.pts.length; i++) {
+          if (!overlaps(bboxOf([d.pts[i - 1], d.pts[i]]), tile.bbox, d.width)) continue;
+          const c: [number, number, number][] = [], r = d.width / 2 + TOUCH;
+          for (const k of [i - 1, i]) for (let a = 0; a < 12; a++) for (const z of [EPS_FLOOR, Math.max(EPS_FLOOR + 0.2, p.base + d.z[k] + relief)]) c.push([d.pts[k][0] - tile.cx + r * Math.cos((a * Math.PI) / 6), d.pts[k][1] - tile.cy + r * Math.sin((a * Math.PI) / 6), z]);
+          solids.push(keep(Manifold.hull(c)));
+        }
+        if (!solids.length) continue;
+        let wall = keep(keep(Manifold.union(solids)).intersect(keep(outline.extrude(2000))));
+        if (buildings) wall = keep(wall.subtract(buildings));
+        let cap: Manifold | null = mode === 'color' ? keep(wall.subtract(keep(wall.translate(0, 0, -p.colorDepth)))) : null;
+        for (const t of tops.values()) { wall = keep(wall.subtract(t)); if (cap) cap = keep(cap.subtract(t)); }
+        if (cap) tops.set(l.id, cap);
+        bridges = bridges ? keep(bridges.add(wall)) : wall;
+        const foot = this.shape(tile, [], mine.map((d) => ({ pts: d.pts, width: d.width + 2 * TOUCH, bbox: d.bbox })), keep);
+        if (foot) { const s = keep(foot.intersect(outline)); decked = decked ? keep(decked.add(s)) : s; }
+      }
+      const surface = bridges ? keep(terrain.add(bridges)) : terrain; // worauf eigene Strecken liegen
+      if (bridges) { ground = keep(ground.add(bridges)); if (tops.size) ground = keep(ground.subtract(keep(Manifold.union([...tops.values()])))); }
 
       // Einfarbig mit Einlegeteil: Touren werden am Ende aus dem fertigen Modell geschnitten
       const separate = mode === 'single' && p.mono;
@@ -237,8 +294,13 @@ export class ModelBuilder {
         id: l.id, name: l.name, color: p.layers[l.id].color, relief: p.layers[l.id].relief,
         areas: this.feat.areas[l.id] ?? [], lines: this.feat.lines[l.id] ?? [],
       }));
+      for (const l of [...tourLayers, ...osmLayers]) if (l.lines.some((q) => q.width < thin && overlaps(q.bbox, tile.bbox))) {
+        this.tooFine.lines.add(l.name); if (p.fine === 'thicken') l.lines = l.lines.map((q) => (q.width < thin ? { ...q, width: thin } : q));
+      }
       const raise: Manifold[] = [];
       for (const l of [...tourLayers, ...osmLayers]) {
+        const own = l.id.startsWith('tour'), land = own ? surface : terrain;
+        if (!own && decked) { claim(decked); decked = null; }
         const wooded = l.id === 'forest' && !!treeStyle(p);
         if (mode === 'single' && Math.abs(l.relief) < 0.01 && !wooded) {
           // Ohne Relief unsichtbar im einfarbigen Druck; Fläche trotzdem reservieren, damit nichts darunter durchscheint.
@@ -250,7 +312,8 @@ export class ModelBuilder {
         if (!raw) continue;
         const clipped = keep(raw.intersect(outline));
         const free = taken ? keep(clipped.subtract(taken)) : clipped;
-        const open = keep(keep(keep(free.offset(-MIN_FEATURE, 'Miter')).offset(MIN_FEATURE * 0.98, 'Miter')).simplify(0.01));
+        const least = p.fine === 'thicken' ? Math.max(MIN_FEATURE, p.nozzle / 2) : MIN_FEATURE;
+        const open = keep(keep(keep(free.offset(-least, 'Miter')).offset(least - MIN_FEATURE * 0.02, 'Miter')).simplify(0.01));
         // Vereinfachen kann Ecken aufeinanderlegen; ein minimaler Einzug trennt solche Punktberührungen wieder.
         const s = keep(open.offset(-0.005, 'Miter'));
         const room = wooded ? (taken ? keep(raw.subtract(taken)) : raw) : null;
@@ -258,7 +321,7 @@ export class ModelBuilder {
         if (s.isEmpty()) continue;
         const relief = Math.max(l.relief, EPS_FLOOR - p.base), depth = Math.min(p.colorDepth, p.base + relief - EPS_FLOOR * 0.75);
         const prism = keep(s.extrude(top));
-        const upper = relief ? keep(terrain.translate(0, 0, relief)) : terrain;
+        const upper = relief ? keep(land.translate(0, 0, relief)) : land;
         const trees = room && this.treeSolid(tile, s, room, relief, keep);
         if (mode === 'single' && trees) {
           // Unter dem Wald eine Tasche öffnen, sonst lägen zwei fast gleiche Oberflächen übereinander
@@ -268,15 +331,18 @@ export class ModelBuilder {
           if (relief > 0) raise.push(keep(prism.intersect(upper)));
           else ground = keep(ground.subtract(keep(prism.subtract(upper))));
         } else {
-          const pocket = keep(prism.subtract(keep(terrain.translate(0, 0, relief - depth))));
+          const pocket = keep(prism.subtract(keep(land.translate(0, 0, relief - depth))));
           ground = keep(ground.subtract(pocket));
-          bodies.push({ id: l.id, name: l.name, color: l.color, m: keep(pocket.intersect(trees ?? upper)) });
+          if (own) for (const [id, t] of tops) tops.set(id, keep(t.subtract(prism)));
+          const m = keep(pocket.intersect(trees ?? upper)), t = tops.get(l.id);
+          bodies.push({ id: l.id, name: l.name, color: l.color, m: t ? keep(m.add(t)) : m }); tops.delete(l.id);
         }
       }
+      for (const [id, m] of tops) { const l = osmLayers.find((q) => q.id === id)!; bodies.push({ id, name: l.name, color: l.color, m }); }
       if (mode === 'single') {
         if (buildings) raise.push(buildings);
         if (raise.length) ground = keep(Manifold.union([ground, ...raise]));
-        const ins = separate ? this.inserts(tile, terrain, outline, top, keep) : null;
+        const ins = separate ? this.inserts(tile, surface, outline, top, keep) : null;
         if (ins?.cuts.length) ground = keep(ground.subtract(keep(Manifold.union(ins.cuts))));
         bodies.push({ id: 'model', name: 'Modell', color: p.mono ? p.monoColor : p.baseColor, m: ground }, ...(ins?.parts ?? []));
       } else {
@@ -295,7 +361,7 @@ export class ModelBuilder {
       }
       return bodies.filter((b) => {
         const st = b.m.status();
-        if (st !== 'NoError') throw new Error(`Geometriefehler in Fliese ${tile.name}, Ebene ${b.name}: ${st}`);
+        if (st !== 'NoError') throw new Error(`Geometriefehler in Kachel ${tile.name}, Ebene ${b.name}: ${st}`);
         return !b.m.isEmpty();
       }).map(({ m, ...b }) => {
         let mesh = m.getMesh();
