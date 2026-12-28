@@ -41,6 +41,8 @@ Den Ausschnitt nur zusammen mit neuen Daten ändern: Alle Dateien in `daten/` li
 
 Freie Höhenmodelle sind hier zu grob (Torre Central 1.964 statt 2.450 m). Deshalb zwei 13-km-Felder mit `stereo/` gemessen, je dreimal (NIR, Rot, Grün), davon der Median. Außerhalb gilt Copernicus GLO-30. Danach sieben Hauptgipfel auf die bekannte Höhe gesetzt. Am unsichersten sind die Eiswände um den Paine Grande.
 
+Dasselbe Gelände gibt es als GeoTIFF für jeden anderen Ausschnitt: `server/daten/Torres_del_Paine_v2_stereo.tif`, im Tool unter „Höhenquellen“.
+
 ## Quellen
 
 © OpenStreetMap-Mitwirkende (ODbL); enthält veränderte Copernicus-Sentinel-Daten; Copernicus DEM GLO-30; Baumhöhen: Meta und World Resources Institute (CC BY 4.0).

@@ -9,6 +9,7 @@
 
 ## Offen
 1. Pléiades-Dateien an echten Daten testen (Höhenbezug, Lücken an Wänden)
+2. Stereomessung in drei Farbkanälen mit Median (Aufgabe 6 in `HANDOVER.md`)
 
 ## Als Nächstes: Stadt und Bäume (Einzelheiten in `HANDOVER.md`)
 1. Echte Dächer, zuerst NRW (Gebäudemodelle LoD2), Test: Hagen
