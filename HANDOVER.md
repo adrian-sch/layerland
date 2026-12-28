@@ -82,12 +82,15 @@ Reihen und Spalten über `+`/`−` am Rahmen, Drehgriff, Meldung oder Verbreiter
 - **Rennstrecken** fehlen in Overture. Quelle ist OpenFreeMap (Klasse `raceway`), Reserve Overpass (war beim Testen überlastet).
 - Weitere neue Ebenen: Straßenbahn, Seilbahnen & Lifte, Flugpisten, Stege & Molen, Parkplätze.
 
-### Danach, von der Liste
-- 30-m-Grundmodell von AWS Terrain Tiles (`src/terrain.ts`) auf Copernicus GLO-30 umstellen. `stereo/daten.py`, Funktion `grundmodell`, macht das bereits.
-- Pléiades-Gletscherdaten (2 m) testen, sobald das Konto im Portal frei ist: https://www.legos.omp.eu/pgo/get-data/ . Der Import ist vorbereitet, Höhenbezug ist das Ellipsoid (wird ausgeglichen). Fitz Roy ist erfasst (2020 und 2026), die Türme von Torres del Paine nicht. Offen: Lücken an Wänden.
-- Unsichere Stellen der Stereomessung auf der Karte zeigen (Dateien `.unsicher`).
-- Einzelbäume aus OpenStreetMap (`natural=tree`) für kleine Ausschnitte.
-- Ebenen auf vier Filamente gruppieren.
+### 5. Höhenmodell, Markierungen, Durchfahrten: erledigt (28.12.2026)
+- **Grundgelände:** Copernicus GLO-30 (über Mapterhorn), wo es nichts Feineres gibt; AWS bleibt Reserve. Vergleich in `PLAN-hoehenquellen.md`.
+- **Markierungen** (`src/markers.ts`, `markBodies` in `src/model.ts`): Haus einfärben, durch Symbol ersetzen oder Symbol setzen; einfarbig als Teil zum Einstecken.
+- **Durchfahrten** (`passages` in `src/bridges.ts`): Straßen und Flüsse laufen unter geschlossenen Brücken durch, Anlass war das Sonnborner Kreuz. Bei 1 : 8.000 reicht die Höhe dort oft nicht.
+- **Unsichere Stellen** der Stereomessung: Endpunkt `/api/unsicher/<id>`, Anzeige in der Ansicht „Höhenquellen“.
+- **Titel:** Die Messung hat ein eigenes Namensfeld. Ein Sockeltitel aus der Ortssuche verschwindet, wenn der Ort den Ausschnitt verlässt.
+
+### Zurückgestellt (Entscheidung vom 28.12.2026)
+Einzelbäume aus OpenStreetMap, Ebenen auf vier Filamente gruppieren, Pléiades-Gletscherdaten (Import ist vorbereitet, Lizenz nicht kommerziell), Thüringen (Dienst antwortete nicht).
 
 ## Vergleichbare Angebote
 Nur aus Suchergebnissen, die Seiten selbst waren nicht erreichbar.
@@ -107,10 +110,10 @@ Node 22, Python 3.
 
     npm ci
     npm run dev
-    npm test                          # 44 Tests
+    npm test                          # 61 Tests
     npm run build
     cp dist/index.html server/layerland.html
-    python server/test_server.py      # 10 Tests, braucht server/requirements.txt
+    python server/test_server.py      # 15 Tests, braucht server/requirements.txt
 
 **Wichtig:** Der Server liefert `server/layerland.html` aus. Ohne das Kopieren nach dem Bauen sieht man Änderungen nicht. Das Bauen geht auch auf dem Laptop.
 

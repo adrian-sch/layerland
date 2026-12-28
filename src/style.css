@@ -74,3 +74,5 @@ h1 small { display: inline; font-weight: 400; margin-left: 5px; } h2 { font-size
 .turn-label { font-weight: 600; font-variant-numeric: tabular-nums; }
 .grow-icon { pointer-events: none; } .grow { display: flex; pointer-events: auto; width: 52px; height: 26px; border-radius: 13px; overflow: hidden; background: var(--field); border: 1px solid var(--accent); box-shadow: 0 1px 4px #0004; }
 .grow button { flex: 1; border: 0; border-radius: 0; padding: 0; background: none; color: var(--accent-dark); font: 700 16px/1 system-ui, sans-serif; } .grow button + button { border-left: 1px solid var(--line); } .grow button:hover:not(:disabled) { background: var(--accent); color: #fff; }
+.mark { border-bottom: 1px solid var(--line); padding: 6px 0 8px; } .mark .layer input[type=text] { width: 100%; min-width: 0; } .mark > .row input[type=text] { width: 160px; }
+#map.picking, #map.picking * { cursor: crosshair !important; } .mark-icon svg { display: block; overflow: visible; filter: drop-shadow(0 1px 2px #0007); }

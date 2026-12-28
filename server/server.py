@@ -134,23 +134,24 @@ class Bestand:
                     b = [i['bbox'] for _, i in good]
                     src |= {'bbox': [min(q[0] for q in b), min(q[1] for q in b), max(q[2] for q in b), max(q[3] for q in b)], 'resolution': float(meta.get('aufloesung') or min(i['res'] for _, i in good)),
                             'min': min(i['min'] for _, i in good), 'max': max(i['max'] for _, i in good), 'rings': [r for _, i in good for r in i['rings']], '_files': good, '_meta': meta}
+                    if e.is_file() and e.with_suffix('.unsicher').is_file(): src['uncertain'] = True
                 out.append(src)
             if seen != self.known:
                 self.known = seen
                 tmp = self.index.with_suffix('.tmp'); tmp.write_text(json.dumps({'v': VERSION, 'files': seen}), 'utf-8'); tmp.replace(self.index)
             return out
 
-    def cut(self, ident: str, box: tuple, w: int, h: int) -> np.ndarray:
-        """Ausschnitt in Web-Mercator, NaN wo nichts liegt"""
+    def cut(self, ident: str, box: tuple, w: int, h: int, unsicher: bool = False) -> np.ndarray:
+        """Ausschnitt in Web-Mercator, NaN wo nichts liegt; `unsicher` liest statt der Höhen die Unsicherheit einer Stereomessung"""
         src = next((s for s in self.scan() if s['id'] == ident and '_files' in s), None)
-        if not src:
+        if not src or unsicher and not src.get('uncertain'):
             raise Fehler('Diese Höhenquelle gibt es nicht mehr.')
         out = np.full((h, w), np.nan, 'f4'); T = from_bounds(*box, w, h); ll = transform_bounds(MERC, 'EPSG:4326', *box)
         for key, i in src['_files']:
             b = i['bbox']
             if b[2] < ll[0] or b[0] > ll[2] or b[3] < ll[1] or b[1] > ll[3]:
                 continue
-            with rasterio.open(self.root / key) as ds:
+            with rasterio.open((self.root / key).with_suffix('.unsicher') if unsicher else self.root / key) as ds:
                 crs, nd = crs_of(ds, src['_meta']), nodata_of(ds)
                 # nur den nötigen Teil lesen, bei Bedarf schon verkleinert
                 q = transform_bounds(MERC, crs, *box, densify_pts=21)
@@ -526,7 +527,7 @@ def handler(bestand: Bestand, page: Path, messung: Messung, baeume: Baumhoehen |
             if u.path == '/api/stereo': return self.json(messung.stand())
             m = re.fullmatch(r'/api/gebaeude/([A-Z]{2})_(\d{3})_(\d{4})', u.path)
             if m: return self.send(200, gebaeude.kachel(m[1], int(m[2]), int(m[3])), 'application/gml+xml', True)
-            m = re.fullmatch(r'/api/(?:dem/([0-9a-f]{10})|baeume)', u.path)
+            m = re.fullmatch(r'/api/(?:(?:dem|unsicher)/([0-9a-f]{10})|baeume)', u.path)
             if m:
                 q = parse_qs(u.query)
                 try: box = tuple(float(q[k][0]) for k in ('x0', 'y0', 'x1', 'y1')); w, h = int(q['w'][0]), int(q['h'][0])
@@ -535,7 +536,7 @@ def handler(bestand: Bestand, page: Path, messung: Messung, baeume: Baumhoehen |
                 if not m[1]:
                     if w > 3000 or h > 3000: raise Fehler('Ungültiger Ausschnitt.')
                     return self.send(200, baeume.cut(box, w, h).tobytes(), 'application/octet-stream')
-                return self.send(200, bestand.cut(m[1], box, w, h).astype('<f4').tobytes(), 'application/octet-stream')
+                return self.send(200, bestand.cut(m[1], box, w, h, u.path.startswith('/api/unsicher/')).astype('<f4').tobytes(), 'application/octet-stream')
             self.json({'error': 'Nicht gefunden.'}, 404)
 
         def eigen(self):

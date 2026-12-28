@@ -5,6 +5,7 @@ import { extract, loadOsm } from './osm';
 import { addLandmarks, creditOf, loadLandmarks } from './landmarks';
 import { applyLod2, LANDS, lod2Credit, loadLod2, lod2Tiles } from './lod2';
 import { buildDecks } from './bridges';
+import { placeMarks } from './markers';
 import { generalize, shouldGeneralize } from './generalize';
 import { loadOverture, loadPeaks, loadRaceways, RACE_CREDIT } from './overture';
 import { addPeaks, repairField, stretchPeaks } from './peaks';
@@ -110,6 +111,10 @@ async function prepare(p: Params, step: number, local: Local, treeCells?: number
     } catch (e) { console.warn('Gipfel', e); notes.push('Gipfeldaten waren nicht erreichbar, das Gelände ist unverändert.'); }
   }
   if (p.terrain) feat.decks = buildDecks(p, field, feat.spans ?? []);
+  if (p.markers?.some((m) => m.on)) {
+    const m = placeMarks(p, feat.areas.building); feat.marks = m.marks; if (m.building) feat.areas.building = m.building; notes.push(...m.notes);
+    if (simple && m.marks.some((q) => q.houses.size)) notes.push('In diesem Maßstab sind Häuser zu Blöcken zusammengefasst, markiert ist deshalb der ganze Block. Abhilfe: „Karte vereinfachen“ ausschalten.');
+  }
   let canopy: Canopy | null = null; const style = treeStyle(p);
   if (style && p.treeSource === 'measured') {
     if (!local.server) notes.push('Gemessene Bäume brauchen den Layerland-Server. Hier stehen geschätzte Bäume auf den Waldflächen.');
@@ -184,12 +189,12 @@ async function exportTiles(p: Params, format: Format, only: string | null, local
       if (tiles.length === 1) return post({ type: 'done', blob: new Blob([stl], { type: 'model/stl' }), name: `karte_${t.name}.stl` });
       zip.add(`karte_${t.name}.stl`, stl);
     } else {
-      for (const b of bodies) zip.add(`${t.name}/${t.name}_${b.id === 'base' ? 'gelaende' : slug(b.name)}${b.id.startsWith('tour') ? '-' + b.id : ''}.stl`, toStl(b));
+      for (const b of bodies) zip.add(`${t.name}/${t.name}_${b.id === 'base' ? 'gelaende' : slug(b.name)}${/^(tour|mark)/.test(b.id) ? '-' + b.id : ''}.stl`, toStl(b));
     }
   }
   zip.add('QUELLEN.txt', COPYRIGHT + (dem.credits.length ? `\nWeitere Daten in diesem Ausschnitt:\n${dem.credits.join('\n')}\n` : ''));
   progress('ZIP abschließen', 1);
-  post({ type: 'done', blob: zip.finish(), name: paired ? 'karte_mit_tour.zip' : only ? `karte_${only}_farben.zip` : format === 'parts' ? 'karte_farben.zip' : `karte_${format}.zip` });
+  post({ type: 'done', blob: zip.finish(), name: paired ? 'karte_mit_einlegeteilen.zip' : only ? `karte_${only}_farben.zip` : format === 'parts' ? 'karte_farben.zip' : `karte_${format}.zip` });
 }
 
 self.onmessage = async ({ data }: MessageEvent<Request>) => {

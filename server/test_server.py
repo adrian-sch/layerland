@@ -80,6 +80,15 @@ print("fertig " + name)
             a, w = self.cut(self.sources()[n]['id'], X0 + 300, Y0 + 300, X0 + 900, Y0 + 900)
             self.assertTrue(np.isfinite(a).all(), n); self.assertLess(np.abs(a - w).max(), .6, n)
 
+    def test_unsichere_stellen(self):
+        i = self.sources()['utm.tif']['id']; q = f'?x0={X0 + 300}&y0={Y0 + 300}&x1={X0 + 900}&y1={Y0 + 900}&w=20&h=20'
+        self.assertNotIn('uncertain', self.sources()['utm.tif']); self.assertGreaterEqual(self.get(f'/api/unsicher/{i}{q}')[0], 400)
+        ziel = self.root / 'utm.unsicher'; ziel.write_bytes((self.root / 'utm.tif').read_bytes())
+        try:
+            s = self.sources(); self.assertTrue(s['utm.tif']['uncertain']); self.assertNotIn('utm.unsicher', s)
+            c, b = self.get(f'/api/unsicher/{i}{q}'); self.assertEqual((c, len(b)), (200, 1600)); self.assertTrue(np.isfinite(np.frombuffer(b, '<f4')).all())
+        finally: ziel.unlink()
+
     def test_verkleinert(self):
         a, w = self.cut(self.sources()['utm.tif']['id'], X0 - 2000, Y0 - 2000, X0 + 5000, Y0 + 5000, 40); ok = np.isfinite(a)
         self.assertTrue(.05 < ok.mean() < .3, ok.mean()); self.assertLess(np.median(np.abs(a - w)[ok]), 3)

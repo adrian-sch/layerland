@@ -41,16 +41,17 @@ In gemessenem Gelände (Auflösung bis 12 m) wird der vorhandene Turm gestreckt 
 
 ## Höhenquellen
 
-„Höhenquelle“ unter „Gelände“ wählt zwischen bester verfügbarer Quelle, 30-m-Standard, Mapterhorn (amtliche Daten) und eigenen Dateien. Die Ansicht „Höhenquellen“ (neben „Karte“ und „3D-Vorschau“) zeigt, wo es welche Daten gibt; dort lässt sich die Quelle für den Ausschnitt auch direkt wählen.
+„Höhenquelle“ unter „Gelände“ wählt zwischen bester verfügbarer Quelle, Mapterhorn (amtliche Daten), eigenen Dateien und dem älteren 30-m-Modell. Die Ansicht „Höhenquellen“ (neben „Karte“ und „3D-Vorschau“) zeigt, wo es welche Daten gibt; dort lässt sich die Quelle für den Ausschnitt auch direkt wählen.
 
 - `src/dem.ts` lädt Abdeckung und Kacheln von Mapterhorn sowie Ausschnitte vom eigenen Server und überblendet sie mit dem 30-m-Gelände.
+- **30-m-Gelände:** Wo es nichts Feineres gibt, gilt Copernicus GLO-30 (steckt in der Weltdatei von Mapterhorn). Ist Mapterhorn nicht erreichbar oder „älteres 30-m-Modell“ gewählt, gelten die AWS Terrain Tiles. Copernicus misst die Oberfläche samt Baumkronen und Dächern; der Vergleich steht in `PLAN-hoehenquellen.md`.
 - `server/` ist der Server für eigene Dateien, Anleitung in `server/LIESMICH.md`, Test mit `python server/test_server.py`.
-- `stereo/` misst Höhen aus Sentinel-2-Bildern: drei Durchgänge, jeder auf dem Ergebnis des vorigen. `pruefen.py` vergleicht mit amtlichen Höhen.
+- `stereo/` misst Höhen aus Sentinel-2-Bildern: drei Durchgänge, jeder auf dem Ergebnis des vorigen. `pruefen.py` vergleicht mit amtlichen Höhen. Die Ansicht „Höhenquellen“ färbt die Stellen einer Messung, an denen zwei unabhängige Durchgänge voneinander abweichen.
 - `hoehenmodell/` ist das ältere Einzelskript zur Base-Torres-Karte (nur Archiv, läuft so nicht mehr).
 
 ## Sockel und Beschriftung
 
-Nur bei einer einzelnen Karte (`src/plinth.ts`). „Breiter Rand“ ist ein Untersetzer mit Schrift obenauf, „bündig“ ein Sockel in Kartengröße mit Schrift an der Seitenwand. Titel, zweite Zeile (Koordinaten oder eigener Text), Seite, Schriftart, Größe, Tiefe und Farben sind einstellbar; die Schrift ist erhaben, eingraviert oder als ebene zweite Farbe eingelegt und wird bei Platzmangel verkleinert. In STL-Dateien wird die ebene Einlage zur Gravur.
+Nur bei einer einzelnen Karte (`src/plinth.ts`). „Breiter Rand“ ist ein Untersetzer mit Schrift obenauf, „bündig“ ein Sockel in Kartengröße mit Schrift an der Seitenwand. Titel, zweite Zeile (Koordinaten oder eigener Text), Seite, Schriftart, Größe, Tiefe und Farben sind einstellbar; die Schrift ist erhaben, eingraviert oder als ebene zweite Farbe eingelegt und wird bei Platzmangel verkleinert. Ein Titel aus der Ortssuche verschwindet, wenn der Ort nicht mehr im Ausschnitt liegt; selbst geschriebene Titel bleiben. In STL-Dateien wird die ebene Einlage zur Gravur.
 
 Schriften: Montserrat, Barlow Condensed, Zilla Slab (SIL Open Font License, Texte in `src/fonts`), auf lateinische Zeichen gekürzt.
 
@@ -91,7 +92,19 @@ Höhenmodelle enthalten keine Brücken, Straßen und Gleise liefen deshalb durch
 - **Viadukt mit Bögen:** Rundbögen bis 7 mm Weite auf Pfeilern, Straßen und Flüsse laufen darunter durch. Dicht nebeneinander liegende Gleise oder Fahrbahnen teilen sich die Bögen. Wo weniger als rund 2,7 mm Platz ist, bleibt die Brücke geschlossen. Bei einer Einlege-Strecke, die über das Viadukt führt, füllt das Einlegeteil die Bögen aus.
 - **nicht erhöht:** Die Strecke folgt dem Gelände.
 
+**Durchfahrten:** Quert unter einer geschlossenen Brücke eine Straße, ein Gleis, ein Fluss oder eine tiefere Brücke, bleibt dort eine Öffnung mit flacher Decke. Sie braucht rund 1,7 mm Höhe im Druck und wird höchstens 9 mm weit. Reicht der Platz nicht, endet die Straße an der Brücke.
+
 Unter 0,5 mm Höhe im Druck bleibt es immer bei der Linie auf dem Gelände. Grenzen: Die Bögen sind einheitlich und bilden nicht das echte Bauwerk nach. Manche Geländemodelle enthalten die Brücke schon als Rücken (Pont Adolphe in Luxemburg), dort bleibt sie geschlossen. Hochbrücken, deren Rampen im flachen Land beginnen (Köhlbrandbrücke), bleiben zu niedrig, weil ihre Höhe in den Daten fehlt. Liegen beide Enden außerhalb der Karte, bleibt die Brücke flach.
+
+## Markierungen
+
+„Markierungen“ (`src/markers.ts`) hebt einzelne Orte hervor. Der Ort wird auf der Karte angeklickt oder als Adresse oder Koordinaten eingegeben, das Zeichen lässt sich verschieben.
+
+- **Haus in eigener Farbe:** das Haus mit allen Teilen, die in den Daten dazugehören. Zusammengebaute Häuserzeilen können in den Daten ein einziges Haus sein. In kleinen Maßstäben, in denen Häuser zu Blöcken verschmelzen, wird der ganze Block markiert.
+- **Symbol statt Haus:** Das Haus verschwindet, an seiner Stelle steht das Symbol.
+- **Symbol am Ort:** Herz, Stern, Nadel, Haus, Kreis, Kreuz oder Fahne, Größe und Höhe einstellbar. Die Nadel zeigt mit der Spitze auf den Ort.
+
+Farbig ist jede Markierung ein eigener Körper. Mit „Einfarbig“ bekommt die Karte an der Stelle eine Vertiefung mit ebenem Boden, die Markierung wird ein eigenes Teil zum Einstecken, mit derselben Luft wie Einlege-Strecken.
 
 ## Bäume
 
@@ -132,8 +145,8 @@ Sinnvolle nächste Schritte:
 
 ## Datenquellen
 
-© OpenStreetMap contributors, Overture Maps Foundation (ODbL) über Overture-Kacheln, Overpass, Nominatim und Photon (Komoot), Gebäude in Deutschland aus den 3D-Gebäudemodellen LoD2 der Landesvermessungen (Lizenzen unter „Dächer“), Rennstrecken über OpenFreeMap (© OpenMapTiles), Wahrzeichen aus dem 3D Model Repository, Kartenbild OpenStreetMap/OpenTopoMap, Höhen aus den AWS Terrain Tiles, Baumhöhen von Meta und World Resources Institute (CC BY 4.0, Bilder © 2016 Maxar). Bei Weitergabe die Quellen nennen; `QUELLEN.txt` liegt jedem ZIP bei.
+© OpenStreetMap contributors, Overture Maps Foundation (ODbL) über Overture-Kacheln, Overpass, Nominatim und Photon (Komoot), Gebäude in Deutschland aus den 3D-Gebäudemodellen LoD2 der Landesvermessungen (Lizenzen unter „Dächer“), Rennstrecken über OpenFreeMap (© OpenMapTiles), Wahrzeichen aus dem 3D Model Repository, Kartenbild OpenStreetMap/OpenTopoMap, Höhen aus Copernicus GLO-30 und den Landesvermessungen (über Mapterhorn) und den AWS Terrain Tiles, Baumhöhen von Meta und World Resources Institute (CC BY 4.0, Bilder © 2016 Maxar). Bei Weitergabe die Quellen nennen; `QUELLEN.txt` liegt jedem ZIP bei.
 
 ## Aufbau
 
-`layers.ts` Ebenen · `geo.ts` Projektion und Kachelraster · `terrain.ts` Höhen · `overture.ts` Kacheln laden und übersetzen · `lod2.ts` amtliche Gebäude · `osm.ts` Overpass-Abfrage und Aufbereitung · `generalize.ts` Vereinfachung · `gpx.ts` Touren · `peaks.ts` Gipfel · `trees.ts` geschätzte Bäume · `canopy.ts` gemessene Bäume · `roofs.ts` Dachformen · `landmarks.ts` Wahrzeichen · `bridges.ts` Brücken · `plinth.ts` Sockel · `model.ts` Geometrie (manifold-3d) · `export.ts` STL/3MF/ZIP · `worker.ts` Hintergrundberechnung · `map.ts`, `preview.ts`, `main.ts` Oberfläche
+`layers.ts` Ebenen · `geo.ts` Projektion und Kachelraster · `terrain.ts` Höhen · `overture.ts` Kacheln laden und übersetzen · `lod2.ts` amtliche Gebäude · `osm.ts` Overpass-Abfrage und Aufbereitung · `generalize.ts` Vereinfachung · `gpx.ts` Touren · `peaks.ts` Gipfel · `trees.ts` geschätzte Bäume · `canopy.ts` gemessene Bäume · `roofs.ts` Dachformen · `landmarks.ts` Wahrzeichen · `bridges.ts` Brücken · `markers.ts` Markierungen · `plinth.ts` Sockel · `model.ts` Geometrie (manifold-3d) · `export.ts` STL/3MF/ZIP · `worker.ts` Hintergrundberechnung · `map.ts`, `preview.ts`, `main.ts` Oberfläche

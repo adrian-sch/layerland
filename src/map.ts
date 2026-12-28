@@ -1,12 +1,15 @@
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Frame, grow, layout, stretch, type Pt, type Side } from './geo';
+import { Frame, bboxOf, grow, latOf, layout, lonOf, mercX, mercY, stretch, type Pt, type Side } from './geo';
+import { symbolRings, type Marker } from './markers';
 import type { Params } from './params';
 import { coverageTile, FINE, mhSources, type LocalSource } from './dem';
 
 /** Farben der Höhenquellen nach Auflösung in Metern */
 export const CLASSES: [number, string, string][] = [[2, '#0b6e4f', 'bis 2 m'], [5, '#4fa36c', 'bis 5 m'], [FINE, '#b5cf6b', 'bis 15 m']];
 export const LOCAL = '#e07b00';
+/** Unterschied zweier Teilmessungen ab so vielen Metern */
+export const UNSURE: [number, string, string][] = [[15, '#c4001d', 'Messung unsicher (über 15 m)'], [5, '#f2a100', 'Messung ungenau (5 bis 15 m)']];
 const Coverage = L.GridLayer.extend({
   createTile(this: L.GridLayer, c: L.Coords, done: L.DoneCallback) {
     const size = 256, dpr = Math.min(2, window.devicePixelRatio || 1), e = document.createElement('canvas'), g = e.getContext('2d')!;
@@ -38,6 +41,12 @@ const icon = (cls: string, title: string) => L.divIcon({ className: '', html: `<
 
 const SIDES: Record<Side, [string, string]> = { n: ['Reihe oben', '0 -1'], s: ['Reihe unten', '0 1'], w: ['Spalte links', '-1 0'], e: ['Spalte rechts', '1 0'] };
 
+const flag = (m: Marker) => {
+  const r = m.kind === 'house' ? symbolRings('home', 20) : symbolRings(m.symbol, 24), b = bboxOf(r.flat()), w = b.x1 - b.x0 + 4, h = b.y1 - b.y0 + 4, color = /^#[0-9a-f]{6}$/i.test(m.color) ? m.color : ACCENT;
+  const d = r.map((q) => `M${q.map(([x, y]) => `${(x - b.x0 + 2).toFixed(1)} ${(b.y1 - y + 2).toFixed(1)}`).join('L')}Z`).join('');
+  return L.divIcon({ className: 'mark-icon', html: `<svg width="${w}" height="${h}"><path d="${d}" fill="${color}" fill-rule="evenodd" stroke="#fff" stroke-width="2" paint-order="stroke"/></svg>`, iconSize: [w, h], iconAnchor: [2 - b.x0, b.y1 + 2] });
+};
+
 export class MapView {
   readonly map: L.Map;
   private frame = L.featureGroup();
@@ -51,6 +60,8 @@ export class MapView {
   private p!: Params;
   private coverage = L.layerGroup();
   private outlines = L.featureGroup();
+  private marks: { m: L.Marker; look: string }[] = [];
+  private picking: ((at?: { lat: number; lon: number }) => void) | null = null;
 
   constructor(el: HTMLElement, private onChange: (c: Partial<Params>) => void) {
     this.map = L.map(el, { zoomControl: false, worldCopyJump: false });
@@ -127,6 +138,37 @@ export class MapView {
       document.addEventListener('mouseup', up, { once: true });
     });
   }
+  /** Der nächste Klick auf die Karte liefert die Stelle, Esc oder ein zweiter Aufruf bricht ab */
+  pick(done: (at?: { lat: number; lon: number }) => void) {
+    this.picking?.();
+    const box = this.map.getContainer();
+    const end = (at?: { lat: number; lon: number }) => { this.picking = null; box.classList.remove('picking'); for (const t of ['mousedown', 'pointerdown', 'touchstart'] as const) box.removeEventListener(t, hold, true); box.removeEventListener('click', click, true); removeEventListener('keydown', key); done(at); };
+    const hold = (e: Event) => { if (!(e.target as Element).closest('.leaflet-control')) e.stopPropagation(); }; // Rahmen und Griffe sollen den Klick nicht abfangen
+    const click = (e: MouseEvent) => { if ((e.target as Element).closest('.leaflet-control')) return; e.stopPropagation(); e.preventDefault(); const c = this.map.mouseEventToLatLng(e); end({ lat: c.lat, lon: c.lng }); };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') end(); };
+    this.picking = end; box.classList.add('picking'); for (const t of ['mousedown', 'pointerdown', 'touchstart'] as const) box.addEventListener(t, hold, true); box.addEventListener('click', click, true); addEventListener('keydown', key);
+  }
+  private drawMarks(p: Params) {
+    while (this.marks.length > p.markers.length) this.marks.pop()!.m.remove();
+    p.markers.forEach((k, i) => {
+      const look = [k.kind, k.symbol, k.color, k.name, k.on].join(); let e = this.marks[i];
+      if (!e) {
+        const m = L.marker([k.lat, k.lon], { draggable: true, zIndexOffset: 1050 }).addTo(this.map);
+        m.on('drag', () => { const c = m.getLatLng(); this.onChange({ markers: this.p.markers.map((q, j) => (j === i ? { ...q, lat: c.lat, lon: c.lng } : q)) }); });
+        e = this.marks[i] = { m, look: '' };
+      }
+      if (e.look !== look) { e.m.setIcon(flag(k)).setOpacity(k.on ? 1 : 0.4).unbindTooltip(); const t = document.createElement('span'); t.textContent = k.name; e.m.bindTooltip(t, { direction: 'top', offset: [0, -14] }); e.look = look; }
+      e.m.setLatLng([k.lat, k.lon]);
+    });
+  }
+  /** Unsichere Stellen einer Stereomessung als Farbflächen */
+  private async unsure(s: LocalSource) {
+    const [w, so, e, n] = s.bbox!, x0 = mercX(w), x1 = mercX(e), y0 = mercY(so), y1 = mercY(n), f = 900 / Math.max(x1 - x0, y1 - y0), W = Math.max(1, Math.round((x1 - x0) * f)), H = Math.max(1, Math.round((y1 - y0) * f));
+    const r = await fetch(`${location.origin}/api/unsicher/${s.id}?x0=${x0}&y0=${y0}&x1=${x1}&y1=${y1}&w=${W}&h=${H}`); if (!r.ok) return;
+    const v = new Float32Array(await r.arrayBuffer()), c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d')!, img = g.createImageData(W, H);
+    v.forEach((q, i) => { const u = UNSURE.find((k) => q >= k[0]); if (u) { const n = parseInt(u[1].slice(1), 16); img.data.set([n >> 16, (n >> 8) & 255, n & 255, 215], i * 4); } });
+    g.putImageData(img, 0, 0); L.imageOverlay(c.toDataURL(), [[latOf(y0), lonOf(x0)], [latOf(y1), lonOf(x1)]], { interactive: false }).addTo(this.outlines);
+  }
   get sourcesShown() { return this.map.hasLayer(this.coverage); }
   /** Höhenquellen als farbige Flächen ein- oder ausblenden */
   showSources(on: boolean) {
@@ -142,6 +184,7 @@ export class MapView {
   }
   setLocal(list: LocalSource[], use: (s: LocalSource) => void) {
     this.outlines.clearLayers();
+    for (const s of list) if (s.uncertain && s.bbox) void this.unsure(s).catch((e) => console.warn('Unsichere Stellen', e));
     for (const s of list) for (const r of s.rings ?? []) L.polygon(r.map(([x, y]) => [y, x] as [number, number]), { color: LOCAL, weight: 2, fillOpacity: 0.12 }).bindTooltip(() => { const d = document.createElement('span'); d.textContent = `${s.name}, ${(s.resolution ?? 0).toLocaleString('de-DE', { maximumFractionDigits: 1 })} m`; return d; }).on('click', () => use(s)).addTo(this.outlines);
   }
   showLocal(s: LocalSource) { this.halt(); if (s.bbox) this.map.fitBounds([[s.bbox[1], s.bbox[0]], [s.bbox[3], s.bbox[2]]], { padding: [40, 40], animate: false }); }
@@ -155,7 +198,7 @@ export class MapView {
     }
     this.center.setLatLng([p.lat, p.lon]);
     this.corner.setLatLng(ll([lay.width / 2, -lay.height / 2]));
-    this.handles();
+    this.handles(); this.drawMarks(p);
     this.tours.clearLayers();
     for (const t of p.tours) if (t.on) for (const s of t.segments) L.polyline(s.map(([x, y]) => [y, x] as [number, number]), { color: t.color, weight: 4, interactive: false }).addTo(this.tours);
   }

@@ -12,6 +12,7 @@ import { archOpenings, buildDecks } from '../src/bridges';
 import { refine } from '../src/dem';
 import { addLandmarks, loadLandmarks } from '../src/landmarks';
 import { applyLod2, loadLod2, lod2Tiles } from '../src/lod2';
+import { placeMarks } from '../src/markers';
 import { extract } from '../src/osm';
 import { loadOverture, loadRaceways } from '../src/overture';
 import { cityPreset, type Params } from '../src/params';
@@ -26,15 +27,16 @@ async function main() {
   await initWebp(await WebAssembly.compile(readFileSync('node_modules/@jsquash/webp/codec/dec/webp_dec.wasm')));
   const fine = async (g: Parameters<typeof refine>[1], z: Float32Array) => { const d = await refine(p, g, z, { decode: decodeWebp, local: [], origin: '' }, () => {}); console.log(d.notes.join(' ')); };
   const none = (s: string) => (e: Error) => { console.log(`${s} nicht erreichbar: ${e.message}`); return []; };
-  const [field, els, race, marks] = await Promise.all([buildField(p, p.resolution, () => {}, fine), loadOverture(p, () => {}), p.layers.raceway.on ? loadRaceways(p).catch(none('Rennstrecken')) : [], p.landmarks ? loadLandmarks(p).catch(none('Wahrzeichen')) : []]); els.push(...race); lap('Laden');
+  const [field, els, race, models] = await Promise.all([buildField(p, p.resolution, () => {}, fine), loadOverture(p, () => {}), p.layers.raceway.on ? loadRaceways(p).catch(none('Rennstrecken')) : [], p.landmarks ? loadLandmarks(p).catch(none('Wahrzeichen')) : []]); els.push(...race); lap('Laden');
   const n = new Frame(p).n, simple = shouldGeneralize(p, n); let feat = extract(p, els, simple); if (simple) feat = generalize(wasm, p, feat, () => {});
   if (p.lod2 && p.roofs !== 'flat' && !simple && lod2Tiles(p).length) {
     const { houses, missing } = await loadLod2(p, server || null, () => {}), before = feat.areas.building?.length ?? 0, { areas, lands, count } = applyLod2(p, feat.areas.building ?? [], houses); feat.areas.building = areas;
     console.log(`Amtlich: ${lands.join(', ') || 'nichts'}, ${count} Teile im Ausschnitt; Karte ${before}, davon behalten ${areas.length - count}; nicht erreichbar: ${missing.join(', ') || 'nichts'}`); lap('LoD2');
   }
-  const { areas, used } = addLandmarks(p, feat.areas.building ?? [], marks); if (feat.areas.building) feat.areas.building = areas; feat.decks = buildDecks(p, field, feat.spans ?? []);
-  console.log(`Wahrzeichen: ${used.map((m) => m.title).join(', ') || 'keine'} von ${marks.length}; Rennstrecken ${feat.lines.raceway?.length ?? 0}; Brücken ${feat.spans?.length} gefunden, ${feat.decks.length} erhöht, höchste ${Math.max(0, ...feat.decks.flatMap((d) => d.z)).toFixed(1)} mm`);
+  const { areas, used } = addLandmarks(p, feat.areas.building ?? [], models); if (feat.areas.building) feat.areas.building = areas; feat.decks = buildDecks(p, field, feat.spans ?? []);
+  console.log(`Wahrzeichen: ${used.map((m) => m.title).join(', ') || 'keine'} von ${models.length}; Rennstrecken ${feat.lines.raceway?.length ?? 0}; Brücken ${feat.spans?.length} gefunden, ${feat.decks.length} erhöht, höchste ${Math.max(0, ...feat.decks.flatMap((d) => d.z)).toFixed(1)} mm`);
   if (p.bridges === 'arch') console.log(`Brückenbögen: ${archOpenings(p, field, feat.decks).map((a) => `${a.span.toFixed(1)} mm`).join(', ') || 'keine'}`);
+  if (p.markers.length) { const m = placeMarks(p, feat.areas.building); feat.marks = m.marks; if (m.building) feat.areas.building = m.building; console.log('Markierungen:', m.marks.map((q) => `${q.id} ${q.houses.size} Teile`).join(', '), m.notes.join(' ')); }
   const style = treeStyle(p), canopy = style && server && p.treeSource === 'measured' ? buildCanopy(p, await loadCanopy(p, server), style) : null;
   if (canopy) feat.areas.forest = [...(feat.areas.forest ?? []), ...canopy.areas]; lap('Aufbereiten');
   const m = new ModelBuilder(wasm, p, field, feat, undefined, 1_500_000, canopy); mkdirSync(out, { recursive: true });
