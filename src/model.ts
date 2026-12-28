@@ -8,6 +8,7 @@ import type { Font } from 'opentype.js';
 import { rasterize, treeBumps, treeShape, treeStyle, type Grid } from './trees';
 import { buildPlinth, hasPlinth } from './plinth';
 import { minBox, roofSolid } from './roofs';
+import type { Shell } from './lod2';
 import { canopyBumps, type Canopy } from './canopy';
 
 export interface Body { id: string; name: string; color: string; /** xyz in mm, relativ zur Kachelmitte */ pos: Float32Array; tri: Uint32Array }
@@ -107,6 +108,35 @@ export class ModelBuilder {
     if (!count) return null;
     this.treeCount += count;
     return keep(this.solidUnder(g, (i, j) => heightAt(field, g.x0 + i * step + tile.cx, g.y0 + j * step + tile.cy) + p.base + relief + z[j * g.nx + i], -60));
+  }
+
+  /**
+   * Haus aus amtlichen Dachflächen: Jede Fläche wird bis zum Boden hochgezogen und oben mit ihrer Ebene schräg geschnitten.
+   * Ein Hauch Überlappung verbindet die Stücke; mehr als die Firsthöhe kann dabei nicht herausstehen.
+   */
+  private shellSolid(tile: Tile, s: Shell, base: CrossSection, outline: CrossSection, from: number, least: number): Manifold {
+    // Hunderte Häuser mit je etlichen Flächen: Zwischenstücke gleich wieder freigeben
+    const bin: { delete(): void }[] = [], keep = <T extends { delete(): void }>(o: T): T => { bin.push(o); return o; };
+    const { Manifold, CrossSection } = this.wasm, { p, field } = this, mm = (1000 * p.buildingMult) / new Frame(p).n;
+    let lo = Infinity; for (const r of s.all) for (const [x, y] of r) lo = Math.min(lo, heightAt(field, x, y));
+    // Sockel über den ganzen Grundriss: nichts verschwindet im Hang
+    const solids = [keep(keep(base.extrude(least - from)).translate(0, 0, from))];
+    for (const f of s.faces) {
+      const pts = f.rings[0].map(([x, y], i): [number, number, number] => [x - tile.cx, y - tile.cy, p.base + lo + f.z[0][i] * mm]);
+      let top = -Infinity, nx = 0, ny = 0, nz = 0, cx = 0, cy = 0, cz = 0;
+      pts.forEach((a, i) => { const b = pts[(i + 1) % pts.length]; nx += (a[1] - b[1]) * (a[2] + b[2]); ny += (a[2] - b[2]) * (a[0] + b[0]); nz += (a[0] - b[0]) * (a[1] + b[1]); cx += a[0]; cy += a[1]; cz += a[2]; top = Math.max(top, a[2]); });
+      const len = Math.hypot(nx, ny, nz) * Math.sign(nz);
+      if (Math.abs(nz) < 1e-3 || Math.abs(nz / len) < 0.01 || top <= least) continue; // senkrecht, winzig oder ganz im Sockel
+      const cs = keep(keep(keep(new CrossSection(f.rings.map((r) => r.map(([x, y]): Pt => [x - tile.cx, y - tile.cy])))).offset(TOUCH, 'Miter')).intersect(outline));
+      if (cs.isEmpty()) continue;
+      let m = keep(keep(cs.extrude(top - from)).translate(0, 0, from));
+      const n: [number, number, number] = [-nx / len, -ny / len, -nz / len], k = pts.length;
+      if (pts.some((a) => a[2] < top - 0.005)) m = keep(m.trimByPlane(n, (n[0] * cx + n[1] * cy + n[2] * cz) / k));
+      if (!m.isEmpty()) solids.push(m);
+    }
+    const out = keep(Manifold.union(solids)).simplify(0.01); out.numTri(); // jetzt ausrechnen, nicht erst am Ende
+    for (const o of bin) o.delete();
+    return out;
   }
 
   private solidUnder({ x0, y0, step, nx, ny }: Grid, height: (i: number, j: number) => number, low: number): Manifold {
@@ -255,6 +285,11 @@ export class ModelBuilder {
           for (const r of b.rings) for (const [x, y] of r) { const h = heightAt(field, x, y); if (h < lo) lo = h; if (h > hi) hi = h; }
           const h = Math.max(((b.height ?? 9) * 1000 * p.buildingMult) / F.n, p.minBuilding);
           const from = Math.max(EPS_FLOOR, p.base + lo - p.colorDepth), to = p.base + Math.max(lo + h, hi + p.minBuilding / 2);
+          if (b.shell && !(lack && p.fine === 'thicken')) { // zu schmale Häuser werden beim Verbreitern zu schlichten Blöcken
+            solids.push(keep(this.shellSolid(tile, b.shell, cs, outline, from, p.base + hi + p.minBuilding / 2)));
+            if (b.shell.faces.some((f) => Math.max(...f.z[0]) - Math.min(...f.z[0]) > 0.3)) this.roofed.add(b);
+            continue;
+          }
           const roofed = b.roof && roofSolid(this.wasm, { base: cs, whole: raw, roof: b.roof, from, ground: p.base + hi, to, mm: (1000 * p.buildingMult) / F.n, flat: 1000 / F.n, rotation: p.rotation }, keep);
           if (roofed) this.roofed.add(b);
           solids.push(roofed || keep(keep(cs.extrude(to - from)).translate(0, 0, from)));
@@ -366,7 +401,7 @@ export class ModelBuilder {
       }).map(({ m, ...b }) => {
         let mesh = m.getMesh();
         // Berührungskanten mit einer unsichtbar kleinen Kerbe (0,04 mm) trennen
-        for (let round = 0, body = m; round < 3; round++) {
+        for (let round = 0, body = m; round < 8; round++) {
           const bad = touchingEdges(mesh.vertProperties, mesh.triVerts);
           if (!bad.length) break;
           const notches = bad.map(([x, y, z0, z1]) => keep(keep(keep(Manifold.cube([0.04, 0.04, z1 - z0 + 0.02], true)).rotate(0, 0, 17 + round * 20)).translate(x, y, (z0 + z1) / 2)));

@@ -5,7 +5,7 @@ Start:  python server.py            nur auf diesem Rechner
         python server.py --lan      im Heimnetz (z. B. Raspberry Pi)
 Einzige Abhängigkeit: rasterio.
 """
-import argparse, hashlib, json, math, operator, os, re, shutil, subprocess, sys, tarfile, tempfile, threading, traceback, urllib.error, urllib.request, zipfile
+import argparse, gzip, hashlib, http.client, json, math, operator, os, re, shutil, subprocess, sys, tarfile, tempfile, threading, time, traceback, urllib.error, urllib.request, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
@@ -268,6 +268,54 @@ class Baumhoehen:
             self.merk[key] = out; return out
 
 
+class Gebaeude:
+    """Amtliche Gebäude (LoD2, Geobasis NRW) in 1-km-Kacheln. Behalten werden nur Grundrisse und Dachflächen, das ist etwa ein Hundertstel."""
+
+    QUELLE = 'https://www.opengeodata.nrw.de/produkte/geobasis/3dg/lod2_gml/lod2_gml/'
+    WEG = re.compile(rb'<bldg:(WallSurface|ClosureSurface|OuterFloorSurface|OuterCeilingSurface|lod2TerrainIntersection|lod2Solid)\b')
+    BLEIBT = re.compile(rb'<gml:(?:posList|Polygon)\b|</?bldg:(?:Building|BuildingPart|GroundSurface|RoofSurface)\b')
+    KENNUNG = re.compile(rb' (?:gml:id|srsDimension)="[^"]*"')
+    ALT = 180 * 86400; MAX = 1000  # nach einem halben Jahr neu laden; so viele Kacheln bleiben höchstens liegen
+
+    def __init__(self, ordner: Path, quelle: str = ''):
+        self.ordner, self.quelle, self.laden = ordner, quelle or self.QUELLE, threading.Semaphore(3)
+
+    def kuerzen(self, zeilen, ziel):
+        weg = b''; ganz = False
+        for z in zeilen:
+            if weg:
+                if weg in z: weg = b''
+                continue
+            m = self.WEG.search(z)
+            if m:
+                ende = b'</bldg:' + m[1] + b'>'
+                if ende not in z: weg = ende
+            elif self.BLEIBT.search(z): ziel.write(self.KENNUNG.sub(b'', z.strip()) + b'\n')
+            elif b'</core:CityModel>' in z: ganz = True
+        if not ganz: raise Fehler('Die amtlichen Gebäude kamen unvollständig an.')
+
+    def kachel(self, e: int, n: int) -> bytes:
+        """gzip-gepackt; leer, wo es keine Kachel gibt"""
+        datei = self.ordner / f'{e}_{n}.gml.gz'
+        with self.laden:
+            alt = datei.read_bytes() if datei.exists() else None
+            if alt is not None and time.time() - datei.stat().st_mtime < self.ALT: return alt
+            self.ordner.mkdir(exist_ok=True); fd, tmp = tempfile.mkstemp(dir=self.ordner, suffix='.teil')
+            try:
+                with os.fdopen(fd, 'wb') as roh, gzip.GzipFile(fileobj=roh, mode='wb', compresslevel=6) as ziel:
+                    try:
+                        with urllib.request.urlopen(urllib.request.Request(f'{self.quelle}LoD2_32_{e}_{n}_1_NW.gml', headers={'User-Agent': 'layerland'}), timeout=30) as r: self.kuerzen(r, ziel)
+                    except urllib.error.HTTPError as f:
+                        if f.code != 404: raise
+                os.replace(tmp, datei)
+            except (OSError, http.client.HTTPException, Fehler) as f:
+                if alt is not None: return alt
+                raise f if isinstance(f, Fehler) else Fehler('Der Server mit den amtlichen Gebäuden ist nicht erreichbar.')
+            finally: Path(tmp).unlink(missing_ok=True)
+            for d in sorted(self.ordner.glob('*.gml.gz'), key=lambda d: d.stat().st_mtime)[:-self.MAX]: d.unlink(missing_ok=True)
+            return datei.read_bytes()
+
+
 class Messung:
     """Startet die Stereomessung als eigenen Prozess, höchstens eine gleichzeitig."""
 
@@ -316,8 +364,8 @@ class Messung:
         if self.proc and self.proc.poll() is None: self.job.update(state='cancelled', text='Messung abgebrochen.'); self.proc.terminate()
 
 
-def handler(bestand: Bestand, page: Path, messung: Messung, baeume: Baumhoehen | None = None):
-    baeume = baeume or Baumhoehen()
+def handler(bestand: Bestand, page: Path, messung: Messung, baeume: Baumhoehen | None = None, gebaeude: Gebaeude | None = None):
+    baeume = baeume or Baumhoehen(); gebaeude = gebaeude or Gebaeude(bestand.root / '.gebaeude')
 
     class H(BaseHTTPRequestHandler):
         protocol_version = 'HTTP/1.1'
@@ -325,8 +373,9 @@ def handler(bestand: Bestand, page: Path, messung: Messung, baeume: Baumhoehen |
         def log_message(self, fmt, *a):
             if len(a) > 1 and str(a[1]).startswith(('4', '5')): super().log_message(fmt, *a)
 
-        def send(self, code: int, body: bytes, kind: str):
+        def send(self, code: int, body: bytes, kind: str, packed: bool = False):
             self.send_response(code); self.send_header('Content-Type', kind); self.send_header('Content-Length', str(len(body)))
+            if packed: self.send_header('Content-Encoding', 'gzip')
             self.send_header('Cache-Control', 'no-store' if kind != 'text/html; charset=utf-8' else 'no-cache'); self.send_header('X-Content-Type-Options', 'nosniff'); self.end_headers()
             if self.command != 'HEAD': self.wfile.write(body)
 
@@ -350,6 +399,11 @@ def handler(bestand: Bestand, page: Path, messung: Messung, baeume: Baumhoehen |
             if u.path == '/api/sources':
                 return self.json({'server': 'layerland', 'folder': str(bestand.root), 'sources': [{k: v for k, v in s.items() if k[0] != '_'} for s in bestand.scan()]})
             if u.path == '/api/stereo': return self.json(messung.stand())
+            m = re.fullmatch(r'/api/gebaeude/(\d{3})_(\d{4})', u.path)
+            if m:
+                e, n = int(m[1]), int(m[2])
+                if not (280 <= e <= 531 and 5577 <= n <= 5820): raise Fehler('Ungültige Anfrage.')
+                return self.send(200, gebaeude.kachel(e, n), 'application/gml+xml', True)
             m = re.fullmatch(r'/api/(?:dem/([0-9a-f]{10})|baeume)', u.path)
             if m:
                 q = parse_qs(u.query)

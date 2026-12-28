@@ -3,6 +3,7 @@ import { Frame, bboxOf, inRing, layout, signedArea, simplify, type BBox, type Pt
 import type { Params } from './params';
 import { roofOf, type Roof } from './roofs';
 import type { Landmark } from './landmarks';
+import type { Shell } from './lod2';
 import type { Deck, Span } from './bridges';
 
 interface LL { lat: number; lon: number }
@@ -13,7 +14,7 @@ export interface OsmElement {
   members?: { type: string; role: string; geometry?: (LL | null)[] }[];
 }
 /** Fläche: Ringe nach Gerade-Ungerade-Regel; bei nur einem Ring gegen den Uhrzeigersinn. */
-export interface Area { rings: Pt[][]; /** aus mehreren Kacheln: einzeln auswerten, dann vereinigen */ parts?: Pt[][][]; bbox: BBox; height?: number; roof?: Roof; landmark?: Landmark }
+export interface Area { rings: Pt[][]; /** aus mehreren Kacheln: einzeln auswerten, dann vereinigen */ parts?: Pt[][][]; bbox: BBox; height?: number; roof?: Roof; landmark?: Landmark; /** amtliche Dachflächen */ shell?: Shell }
 export interface Line { pts: Pt[]; width: number; bbox: BBox; /** Bach */ minor?: boolean }
 export interface Features { areas: Record<string, Area[]>; lines: Record<string, Line[]>; notes: string[]; /** Brücken aus den Kartendaten und die daraus gebauten Fahrbahnen */ spans?: Span[]; decks?: Deck[] }
 
