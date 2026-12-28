@@ -1,0 +1,13 @@
+{
+  "lat": -51.00266,
+  "lon": -73.00037,
+  "breite_m": 25093,
+  "drehung": -25,
+  "ueberhoehung": 1.5,
+  "gravur": {
+    "links": "Patagonia",
+    "rechts": "Torres del Paine, Chile",
+    "rechts_klein": "51.0027° S  73.0004° W"
+  },
+  "herz": null
+}

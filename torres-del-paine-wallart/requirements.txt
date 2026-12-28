@@ -1,0 +1,13 @@
+numpy
+scipy
+opencv-python-headless
+shapely
+manifold3d>=3
+fonttools
+# nur gelaende.py
+rasterio
+pyproj
+# nur vorschau.py
+pillow
+trimesh
+embreex

@@ -13,8 +13,18 @@ Web-Tool für 3D-druckbare Karten von Städten und Bergen: Ausschnitt wählen, i
 - Längere Rechenzeiten sind in Ordnung.
 - Gewünscht für große Bilder: 15-cm-Kacheln, etwa 1,20 m breit. Drucker: Prusa MK3S und Ender 3 Pro, 0,4-mm-Düse.
 
-## Neu: Wandbild Nürburgring (`wandbild/`)
-Eigenständige Skripte (Python und etwas TypeScript), die an echten Daten zeigen, was das Tool noch nicht kann: echte Baumhöhen, Tribünen, Giebeldächer, Einlege-Strecke über viele Kacheln, Farbkörper. Ablauf und Dateien: `wandbild/README.md`. Druckdateien: Branch `druckdateien-nuerburgring` (rund 750 MB, Code daher mit `git pull origin main` holen).
+## Neu: Torres del Paine (`torres-del-paine-wallart/`)
+Eigenständige Python-Skripte, ein Druckstück von 20 × 20 cm mit Sockel und Gravur, Ablauf in der README dort. Der Ordner `wandbild/` heißt jetzt `nuerburgring-wallart/`; bleibt nach dem `git pull` ein alter Ordner `wandbild/` übrig, enthält er nur nicht versionierte Zwischenstände.
+
+- **Persönliche Angaben** (Gravur, Herzposition) gehören nur in `persoenlich.json`. Git ignoriert sie, das Repository ist öffentlich.
+- **Mehrere Farbkanäle messen und den Median nehmen** beseitigt viele falsche Nadeln der Stereomessung. Kandidat für `stereo/` und das Tool. An Eiswänden bleibt es unsicher.
+- **Gravur:** Schrifthöhe ab etwa 3 mm mit 0,65-mm-Strichen und weiter Laufweite kommt in den Druckbahnen einer 0,4-mm-Düse vollständig an. Schriftkonturen als Fläche minus Löcher vereinigen, nicht per XOR: Montserrat hat überlappende Konturen, sonst entstehen Lücken in „4“, „8“ und „d“.
+- **Einlegeteile:** Tasche mit 0,15 mm Luft, Teile in drei Passungen mit Punkten auf der Unterseite. Kleine Teile brauchen 3 mm Brim.
+- **Slicer:** PrusaSlicer läuft auf der Kommandozeile (`prusa-slicer -g --load profil.ini`). Damit lassen sich Zeit, Gewicht, Warnungen und die Gravur in den Bahnen vorab prüfen.
+- Geprüft: geschlossene Körper, MK3S-Profil ohne Warnungen. **Nicht** getestet: Druck und Passung.
+
+## Neu: Wandbild Nürburgring (`nuerburgring-wallart/`)
+Eigenständige Skripte (Python und etwas TypeScript), die an echten Daten zeigen, was das Tool noch nicht kann: echte Baumhöhen, Tribünen, Giebeldächer, Einlege-Strecke über viele Kacheln, Farbkörper. Ablauf und Dateien: `nuerburgring-wallart/README.md`. Druckdateien: Branch `druckdateien-nuerburgring` (rund 750 MB, Code daher mit `git pull origin main` holen).
 
 Geprüft: alle 64 Kacheln und alle Farbteile geschlossen, je Kachel ein Körper, Strecke im Modell kollisionsfrei einsetzbar. Ein kompletter Neulauf aus dem Repository ergab bitgleiche Höhenraster. **Nicht** getestet: Slicer, Druck, Passung, Raspberry.
 
@@ -70,7 +80,7 @@ Stufe 2: `src/lod2.ts` und die Klasse `Gebaeude` im Server setzen in Deutschland
 Offen: **Thüringen** antwortete nur mit „Dienst nicht verfügbar“. Adresse und Raster stammen aus einer Liste von 2022 und sind ungeprüft. Die Lizenz für Bremen, Hessen und das Saarland stammt aus zweiter Hand (https://deukos.de/blog/lod2-gebaeudemodelle-deutschland).
 
 ### 2. Baumhöhenkarte von Meta: erledigt (28.12.2026)
-Endpunkt `/api/baeume` (Klasse `Baumhoehen`), Aufbau in `src/canopy.ts`: Maxima der Karte, aufgefüllt mit einem versetzten Zufallsraster wie in `wandbild/raster.py`. Lizenz CC BY 4.0, Quellenangabe in `CANOPY_CREDIT`, mittlerer Fehler rund 2,8 m. Ob die Karte in Städten schlechter ist, sagen die Herausgeber nicht. Offen: Nadelbäume als Kegel (`leaf_type`).
+Endpunkt `/api/baeume` (Klasse `Baumhoehen`), Aufbau in `src/canopy.ts`: Maxima der Karte, aufgefüllt mit einem versetzten Zufallsraster wie in `nuerburgring-wallart/raster.py`. Lizenz CC BY 4.0, Quellenangabe in `CANOPY_CREDIT`, mittlerer Fehler rund 2,8 m. Ob die Karte in Städten schlechter ist, sagen die Herausgeber nicht. Offen: Nadelbäume als Kegel (`leaf_type`).
 
 ### 3. Bedienung: erledigt (28.12.2026)
 Reihen und Spalten über `+`/`−` am Rahmen, Drehgriff, Meldung oder Verbreiterung zu feiner Details, einheitliche Begriffe („Kachel“ statt „Fliese“).

@@ -5,6 +5,9 @@ __pycache__/
 .index.json
 server/daten/.gebaeude/
 *.log
-wandbild/arbeit/
-wandbild/ausgabe/
-wandbild/.src/
+nuerburgring-wallart/arbeit/
+nuerburgring-wallart/ausgabe/
+nuerburgring-wallart/.src/
+torres-del-paine-wallart/arbeit/
+torres-del-paine-wallart/ausgabe/
+torres-del-paine-wallart/persoenlich.json

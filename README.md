@@ -9,9 +9,10 @@ Web-Tool für 3D-druckbare Karten von Städten und Bergwelten, aufgeteilt in Kac
 - **Als Website:** dieselbe Datei auf einen beliebigen Webspace legen.
 - **Entwickeln:** `npm install`, dann `npm run dev`; `npm test`; `npm run build`, danach `dist/index.html` nach `server/layerland.html` kopieren.
 
-## Beispiel: Wandbild
+## Fertige Karten
 
-1,20 m großes Wandbild des Nürburgrings aus 64 Kacheln, einfarbig und farbig, samt Skripten: `wandbild/README.md`.
+- **Nürburgring**, 1,20 m großes Wandbild aus 64 Kacheln, einfarbig und farbig: [`nuerburgring-wallart/`](nuerburgring-wallart/README.md)
+- **Torres del Paine**, 20 cm mit Sockel und Gravur, neu vermessenes Gelände: [`torres-del-paine-wallart/`](torres-del-paine-wallart/README.md)
 
 ## Ablauf
 

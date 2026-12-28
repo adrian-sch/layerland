@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"; J=${JOBS:-4}
 python3 holen.py
-(cd .. && npx tsx wandbild/gelaende.ts)
+(cd .. && npx tsx nuerburgring-wallart/gelaende.ts)
 python3 raster.py
 K=$(python3 -c 'from konfig import *; print(*ALLE, sep="\n")')
 echo "$K" | xargs -P"$J" -n4 python3 kacheln.py
