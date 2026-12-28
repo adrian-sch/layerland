@@ -1,6 +1,6 @@
 # Übergabe Layerland
 
-Stand: 28.12.2026, Code wie in Commit `fdf07f6`. Repository: https://github.com/adrian-sch/layerland (öffentlich, Branch `main`).
+Stand: 28.12.2026, Web-Tool wie in Commit `fdf07f6`, neu dazu `wandbild/`. Repository: https://github.com/adrian-sch/layerland (öffentlich, Branch `main`).
 Zuerst lesen: `README.md` (Aufbau, Konzept, Grenzen), `server/LIESMICH.md` (Betrieb), `PLAN-hoehenquellen.md` (offene Liste).
 
 ## Worum es geht
@@ -9,8 +9,49 @@ Web-Tool für 3D-druckbare Karten von Städten und Bergen: Ausschnitt wählen, i
 - Sprache: Oberfläche, Meldungen und Antworten auf Deutsch.
 - Betrieb: Server auf dem Raspberry, Bedienung im Browser, Slicer unter Windows. Internet ist vorausgesetzt und erwünscht, ein Offline-Modus ist **nicht** gewünscht. Eigene Höhendateien sind eine Ergänzung.
 - Kein Mehrfarbdrucker vorhanden. Wichtig ist daher „Einfarbig“: weiße Karte, Tour als zweite STL zum Einsetzen.
+- Farbige Varianten trotzdem mitliefern, für später.
 - Längere Rechenzeiten sind in Ordnung.
-- Druckermodell und Druckbettgröße sind noch unbekannt. Nachfragen.
+- Gewünscht für große Bilder: 15-cm-Kacheln, etwa 1,20 m breit. Druckermodell und Druckbettgröße sind weiter unbekannt. Nachfragen.
+
+## Neu: Wandbild Nürburgring (`wandbild/`)
+Eigenständige Skripte (Python und etwas TypeScript), die an echten Daten zeigen, was das Tool noch nicht kann: echte Baumhöhen, Tribünen, Giebeldächer, Einlege-Strecke über viele Kacheln, Farbkörper. Ablauf und Dateien: `wandbild/README.md`. Druckdateien: Branch `druckdateien-nuerburgring` (rund 750 MB, Code daher mit `git pull origin main` holen).
+
+Geprüft: alle 64 Kacheln und alle Farbteile geschlossen, je Kachel ein Körper, Strecke im Modell kollisionsfrei einsetzbar. Ein kompletter Neulauf aus dem Repository ergab bitgleiche Höhenraster. **Nicht** getestet: Slicer, Druck, Passung, Raspberry.
+
+### Was dabei gelernt wurde
+**Gestaltung**
+- **Überhöhung 1,5-fach** wirkt im Mittelgebirge am besten. 1-fach ist etwas flach, bei 2-fach sehen Hänge faltig aus und verdecken die Strecke. Nur das Gelände überhöhen, Bäume und Häuser nicht, sonst entstehen Nadeln.
+- **Strecke breiter als echt:** 3,6 mm bei 1,20 m Bildbreite. 2,6 mm war aus der Entfernung zu dünn.
+- **Weniger ist klarer:** Boxengasse, Rallycross und Kurzanbindungen nicht rot. Zwei fast parallele Wege (NGK-Schikane) verschmelzen sonst zu einem Klecks.
+- **Straßen vertieft** (0,2 bis 0,45 mm) wirken in Weiß durch den Schatten besser als erhabene.
+- **Vier Farben reichen:** Creme (Land und Gebäude), Waldgrün, Anthrazit, Rot.
+
+**Bäume**
+- Die Meta-Baumhöhen sind für Wälder sehr brauchbar: Lichtungen, Hecken und Waldkanten stimmten an der geprüften Stelle mit OpenStreetMap überein. Werte wirken wie Meter (höchster hier 37).
+- Örtliche Maxima allein ergeben viel zu wenige Bäume (39.000 statt gut 300.000), weil die Karte zu glatt ist. Lösung: Maxima behalten und mit einem versetzten Zufallsraster (1,35 mm) auffüllen, Höhe aus der Karte mit etwa ±15 % Streuung. Die einzelnen Kronen sind also verteilt, nicht gemessen.
+- Nadelwald (`leaf_type`) als Kegel, sonst Kuppeln. Die Angabe fehlt bei den meisten Flächen.
+
+**Geometrie**
+- **Kanten im Raster glätten:** Straßen als Flächenanteil je Rasterpunkt einrechnen, nicht als Ja/Nein, sonst entstehen Treppen.
+- **Brücken fehlen im Geländemodell.** Die Streckenhöhe dort zwischen den Enden überspannen, entlang der Linie glätten und das Gelände daran anschmiegen.
+- **Einlege-Strecke:** je Kachel und Stück eine eigene ebene Unterkante, das hält die Teile niedrig (hier bis 23 mm). Häuser, Mauern und Brücken neben dem Schlitz aussparen, sonst geht das Teil nicht hinein.
+- **Krümel an Kachelgrenzen:** Der Ausschnitt entscheidet, ob Streckenteile von 1 mm² entstehen. `versatz.py` sucht eine gute Verschiebung (kleinstes Teil danach 105 mm²).
+- **Farbkörper:** Flächen zuerst in 2D überschneidungsfrei machen (Strecke vor Gebäuden vor Straßen vor Wald), dann als etwa 1,5 mm dicke Schalen aus dem Körper schneiden. So bleiben alle Teile geschlossen.
+- **Tribünen** als Stufen, die mit dem Abstand zur Strecke steigen. Das wirkt sofort echt.
+- `simplify` von manifold ist nicht exakt reproduzierbar. Dateien nicht byteweise vergleichen.
+
+**Daten und Technik**
+- `src/dem.ts` lädt höchstens 49 Höhenkacheln. Für große Bilder ist das zu grob, `gelaende.ts` hebt es in einer Kopie auf 120 an. Im Tool wäre eine Einstellung sinnvoll.
+- Wiesenparkplätze (`surface=grass`) nicht wie Asphalt färben. Flächen ohne `surface` bleiben unklar.
+- Nur 1.740 von 6.144 Overture-Gebäuden hatten eine Höhe, der Rest ist geschätzt.
+- Overpass war wieder oft überlastet, der zweite Server half.
+- 3MF ist viel kleiner als STL (hier etwa 4 statt 25 MB je Kachel).
+- Gewicht früh ansprechen: Das Wandbild braucht grob 10 bis 15 kg Filament und ist bis 10,5 cm hoch. Mit 1-fach wären es gut 7 cm.
+
+### Mögliche nächste Schritte
+- Rückmeldung zum Teststück abwarten: Passung (0,15 mm Luft) und ob die Kronen mit der Düse sauber werden.
+- Angeboten, noch ohne Antwort: leichtere Version ohne Überhöhung (`ZF=1`).
+- Baumhöhen, Kachel-Strecke, Tribünen und Farbschalen ins Web-Tool übernehmen.
 
 ## Aufgaben
 
@@ -23,6 +64,8 @@ Zu klären, noch **nicht geprüft**:
 - Ob die Overture-Gebäudekacheln Dachangaben mitliefern (Form, Höhe, Richtung). Das wäre eine Lösung über NRW hinaus, vermutlich lückenhaft.
 
 Referenz: **Relief Web** (https://relief.basmeh.de/) lädt laut Suchergebnis in Deutschland Höhendaten (DGM) und LoD2-Gebäude der Landesvermessungen, in der Schweiz swissALTI3D und swissBUILDINGS3D. Dort nachsehen, welche Dienste und Formate es nutzt. Die Seite selbst wurde noch nicht geöffnet.
+
+Zwischenlösung, erprobt in `wandbild/kacheln.py` (`house`): Kleine, fast rechteckige Häuser bekommen ein angenommenes Satteldach über der langen Seite. Das sieht viel besser aus als Quader, ist aber geraten.
 
 Vorschlag:
 1. LoD2 über den Server holen, umwandeln und zwischenspeichern, als neuer Endpunkt neben `/api/dem`.
@@ -40,7 +83,9 @@ Geprüft:
 - Beispiel `001311332.tif`: 65536 × 65536 Pixel, EPSG:3857, 1,19 m je Pixel (am Äquator, in Hagen real etwa 0,75 m), `uint8`, 21 MB, **keine Übersichtsstufen**.
 - Bereichsabfragen funktionieren. Die Antwort enthielt keinen CORS-Header, der Browser kann die Datei also nicht direkt laden. Weg: Server mit rasterio über `/vsicurl/`.
 
-Noch zu klären: Wertebedeutung (vermutlich Meter), Lizenz und Quellenangabe, Genauigkeit in Städten.
+- Das Verfahren steht fertig in `wandbild/raster.py` (Abschnitt „Kronen“), das Laden in `wandbild/holen.py`. Je Ausschnitt dauerte es wenige Sekunden.
+
+Noch zu klären: Lizenz und genaue Quellenangabe, Genauigkeit in Städten.
 
 Vorschlag:
 1. Endpunkt `/api/baeume` analog zu `/api/dem`, mit Zwischenspeicher.

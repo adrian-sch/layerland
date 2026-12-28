@@ -4,3 +4,6 @@ __pycache__/
 .venv/
 .index.json
 *.log
+wandbild/arbeit/
+wandbild/ausgabe/
+wandbild/.src/

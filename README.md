@@ -9,6 +9,10 @@ Web-Tool für 3D-druckbare Karten von Städten und Bergwelten, aufgeteilt in Fli
 - **Als Website:** dieselbe Datei auf einen beliebigen Webspace legen.
 - **Entwickeln:** `npm install`, dann `npm run dev`; `npm test`; `npm run build`, danach `dist/index.html` nach `server/layerland.html` kopieren.
 
+## Beispiel: Wandbild
+
+1,20 m großes Wandbild des Nürburgrings aus 64 Kacheln, einfarbig und farbig, samt Skripten: `wandbild/README.md`.
+
 ## Ablauf
 
 1. Ort suchen, Vorlage „Stadt“, „Region“ oder „Bergwelt“ wählen (der Ort bleibt dabei erhalten), Rahmen ziehen (Eckpunkt = Größe).

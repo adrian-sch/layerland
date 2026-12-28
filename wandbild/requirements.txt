@@ -1,0 +1,11 @@
+numpy
+scipy
+shapely
+rasterio
+opencv-python-headless
+contourpy
+manifold3d
+# nur für vorschau.py
+pillow
+trimesh
+embreex
