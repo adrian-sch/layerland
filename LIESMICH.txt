@@ -1,0 +1,12 @@
+Nürburgring als Wandbild, 1,20 x 1,20 m, Maßstab 1:5.833, Höhen 1,5-fach
+64 Kacheln zu 15 x 15 cm, Reihe A = Norden, Spalte 1 = Westen (siehe Montageplan.jpg)
+
+Einfarbig: Karte_weiss + Strecke_rot (ebene Unterseite, von oben einsetzen)
+Farbig:    je Kachel vier Teile: Land creme, Wald grün, Strassen anthrazit, Strecke rot
+Verbinder_75x.3mf dreimal drucken, je zwei pro Innenkante, von hinten in die Taschen
+Teststueck: Ausschnitt 6 x 6 cm aus Kachel H2, zuerst drucken
+
+Quellen (bei Weitergabe nennen):
+Karte: OpenStreetMap-Mitwirkende (ODbL), Overture Maps
+Gelände: GeoBasis-DE / LVermGeoRP 2025, DL-DE->BY-2.0 (über Mapterhorn), bearbeitet
+Baumhöhen: Meta / World Resources Institute, Canopy Height
