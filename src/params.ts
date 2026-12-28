@@ -67,7 +67,9 @@ export interface Params {
   /** Sockel unter einer einzelnen Karte: breiter mit Schrift auf dem Rand oder bündig mit Schrift an der Seite */
   plinth: 'none' | 'rim' | 'flush';
   plinthHeight: number; plinthMargin: number;
+  /** Projekttitel: Dateiname der Downloads und, mit `plinthTitleOn`, Schrift auf dem Sockel */
   plinthTitle: string;
+  plinthTitleOn: boolean;
   /** Ort, zu dem ein automatisch eingetragener Titel gehört; fehlt bei eigenem Text */
   titlePlace?: { name: string; lat: number; lon: number };
   plinthSub: 'none' | 'coords' | 'dms' | 'text'; plinthSubText: string;
@@ -80,7 +82,7 @@ export interface Params {
   plinthColor: string; plinthTextColor: string;
 }
 export const PLINTH = {
-  plinth: 'none' as const, plinthHeight: 5, plinthMargin: 14, plinthTitle: '', plinthSub: 'coords' as const, plinthSubText: '', plinthPlace: 'below' as const,
+  plinth: 'none' as const, plinthHeight: 5, plinthMargin: 14, plinthTitle: '', plinthTitleOn: true, plinthSub: 'coords' as const, plinthSubText: '', plinthPlace: 'below' as const,
   plinthSide: 's' as const, plinthStyle: 'raised' as const, plinthFont: 'modern' as const, plinthSize: 7, plinthDepth: 0.8, plinthColor: '#3d4148', plinthTextColor: '#ece4d4',
 };
 

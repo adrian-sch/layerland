@@ -15,6 +15,10 @@
     <div class="seg presets" role="group" aria-label="Kartenstil"><button type="button" data-preset="city">Stadt</button><button type="button" data-preset="overview">Region</button><button type="button" data-preset="mountain">Berge</button></div>
   </header>
   <form id="settings" autocomplete="off">
+    <div id="project">
+      <label class="row"><span>Projekttitel</span><input type="text" data-key="plinthTitle" maxlength="60" placeholder="optional, z. B. Unser Zuhause"></label>
+      <p class="hint" id="titleHint"></p>
+    </div>
     <details open><summary>Ausschnitt</summary>
       <div class="search"><input id="q" type="search" placeholder="Ort oder 47.42, 10.98" aria-label="Ort suchen"><button type="button" id="go">Suchen</button></div>
       <ul id="results" hidden></ul>
@@ -114,7 +118,7 @@
         <p class="hint" data-plinth="rim">Untersetzer, die Schrift liegt oben auf dem Rand.</p>
         <p class="hint" data-plinth="flush">Sockel in Kartengröße, die Schrift steht an der Seitenwand.</p>
         <div data-plinth="rim flush">
-          <label class="row"><span>Titel</span><input type="text" data-key="plinthTitle" maxlength="60" placeholder="z. B. Torres del Paine"></label>
+          <label class="check"><input type="checkbox" data-key="plinthTitleOn"><span>Projekttitel aufschreiben <small id="titleOnHint"></small></span></label>
           <label class="row"><span>Zweite Zeile</span><select data-key="plinthSub"><option value="coords">Koordinaten 47.42°</option><option value="dms">Koordinaten 47°25′</option><option value="text">eigener Text</option><option value="none">keine</option></select></label>
           <label class="row" id="plinthSubRow"><span>Eigener Text</span><input type="text" data-key="plinthSubText" maxlength="80"></label>
           <label class="row" id="plinthPlaceRow"><span>Zweite Zeile steht</span><select data-key="plinthPlace"><option value="below">unter dem Titel</option><option value="beside">neben dem Titel</option><option value="opposite">gegenüber</option></select></label>

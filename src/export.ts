@@ -70,3 +70,8 @@ export function to3mf(name: string, bodies: Body[]): Blob {
     + `<build><item objectid="${id}" transform="1 0 0 0 1 0 0 0 1 ${-minX} ${-minY} 0"/></build></model>`, true);
   return z.finish('model/3mf');
 }
+
+/** Text für Dateinamen: Kleinbuchstaben ohne Umlaute und Akzente */
+export const slug = (s: string, empty = 'teil') => s.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || empty;
+/** Anfang der Dateinamen: der Projekttitel, ohne Titel „karte“ */
+export const fileStem = (title: string) => slug(title, 'karte');

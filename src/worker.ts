@@ -21,7 +21,7 @@ import decodeWebp, { init as initWebp } from '@jsquash/webp/decode';
 import webpUrl from '@jsquash/webp/codec/dec/webp_dec.wasm?url&inline';
 import { refine, type LocalSource, type Refined } from './dem';
 import { ModelBuilder, type Body } from './model';
-import { toStl, to3mf, ZipWriter } from './export';
+import { fileStem, slug, toStl, to3mf, ZipWriter } from './export';
 import type { Params } from './params';
 
 export type Format = 'stl' | 'parts' | '3mf';
@@ -162,39 +162,38 @@ async function preview(p: Params, local: Local) {
   post({ type: 'done', notes });
 }
 
-const slug = (s: string) => s.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'teil';
-
 async function exportTiles(p: Params, format: Format, only: string | null, local: Local) {
   const { builder, dem } = await prepare(p, p.resolution, local);
   const tiles = layout(p).tiles.filter((t) => !only || t.name === only);
   const zip = new ZipWriter();
+  const stem = fileStem(p.plinthTitle), pre = p.plinthTitle.trim() ? `${stem}_` : ''; // in Ordnern reicht ohne Titel der Kachelname
   let paired = false;
   for (const [i, t] of tiles.entries()) {
     progress(`Kachel ${t.name} exportieren (${i + 1}/${tiles.length})`, 0.5 + (0.5 * i) / tiles.length);
     const bodies = builder.build(t, format === 'stl' ? 'single' : 'color');
     if (format === '3mf') {
       const blob = to3mf(`Kachel ${t.name}`, bodies);
-      if (tiles.length === 1) return post({ type: 'done', blob, name: `karte_${t.name}.3mf` });
-      zip.add(`karte_${t.name}.3mf`, new Uint8Array(await blob.arrayBuffer()));
+      if (tiles.length === 1) return post({ type: 'done', blob, name: `${stem}_${t.name}.3mf` });
+      zip.add(`${stem}_${t.name}.3mf`, new Uint8Array(await blob.arrayBuffer()));
     } else if (format === 'stl') {
       if (bodies.length > 1) { // Karte und Einlegeteile, jedes liegt für sich auf dem Druckbett
         const dir = tiles.length > 1 ? `${t.name}/` : '';
         for (const b of bodies) {
           if (b.id !== 'model') { let z = Infinity; for (let k = 2; k < b.pos.length; k += 3) z = Math.min(z, b.pos[k]); for (let k = 2; k < b.pos.length; k += 3) b.pos[k] -= z; }
-          zip.add(`${dir}${t.name}_${b.id === 'model' ? 'karte' : `${b.id}_${slug(b.name)}`}.stl`, toStl(b));
+          zip.add(`${dir}${pre}${t.name}_${b.id === 'model' ? 'karte' : `${b.id}_${slug(b.name)}`}.stl`, toStl(b));
         }
         paired = true; continue;
       }
       const stl = toStl(bodies[0]);
-      if (tiles.length === 1) return post({ type: 'done', blob: new Blob([stl], { type: 'model/stl' }), name: `karte_${t.name}.stl` });
-      zip.add(`karte_${t.name}.stl`, stl);
+      if (tiles.length === 1) return post({ type: 'done', blob: new Blob([stl], { type: 'model/stl' }), name: `${stem}_${t.name}.stl` });
+      zip.add(`${stem}_${t.name}.stl`, stl);
     } else {
-      for (const b of bodies) zip.add(`${t.name}/${t.name}_${b.id === 'base' ? 'gelaende' : slug(b.name)}${/^(tour|mark)/.test(b.id) ? '-' + b.id : ''}.stl`, toStl(b));
+      for (const b of bodies) zip.add(`${t.name}/${pre}${t.name}_${b.id === 'base' ? 'gelaende' : slug(b.name)}${/^(tour|mark)/.test(b.id) ? '-' + b.id : ''}.stl`, toStl(b));
     }
   }
   zip.add('QUELLEN.txt', COPYRIGHT + (dem.credits.length ? `\nWeitere Daten in diesem Ausschnitt:\n${dem.credits.join('\n')}\n` : ''));
   progress('ZIP abschließen', 1);
-  post({ type: 'done', blob: zip.finish(), name: paired ? 'karte_mit_einlegeteilen.zip' : only ? `karte_${only}_farben.zip` : format === 'parts' ? 'karte_farben.zip' : `karte_${format}.zip` });
+  post({ type: 'done', blob: zip.finish(), name: paired ? `${stem}_mit_einlegeteilen.zip` : only ? `${stem}_${only}_farben.zip` : format === 'parts' ? `${stem}_farben.zip` : `${stem}_${format}.zip` });
 }
 
 self.onmessage = async ({ data }: MessageEvent<Request>) => {

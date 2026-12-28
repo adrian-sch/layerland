@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Module from 'manifold-3d';
 import { archOpenings, buildDecks, type Span } from '../src/bridges';
+import { fileStem } from '../src/export';
 import { Frame, bboxOf, layout, stretch, type Pt, type Side } from '../src/geo';
 import { addLandmarks, readGlb, toArea, type Model } from '../src/landmarks';
 import { GROUPS, LAYERS } from '../src/layers';
@@ -109,4 +110,9 @@ test('Doppelt erfasster Kasten in einer Turmspitze entfällt', () => {
   const F = new Frame(p), sq = (r: number) => [[...([[-r, -r], [r, -r], [r, r], [-r, r], [-r, -r]] as Pt[]).map(([x, y]) => F.toLonLat(x, y))]], el = (tags: Record<string, string>, r: number, id: number) => ({ type: 'way' as const, id, tags, polygons: [sq(r)] });
   const spire = el({ 'building:part': 'yes', height: '157.4', 'roof:shape': 'pyramidal', 'roof:height': '61' }, 3, 1), f = (h: string) => extract(p, [spire, el({ building: 'yes', height: h }, 2.8, 2)]).areas.building.length;
   assert.equal(f('157'), 1); assert.equal(f('200'), 2);
+});
+
+test('Dateiname aus dem Projekttitel: ohne Umlaute, Akzente und Sonderzeichen, leer wird karte', () => {
+  assert.equal(fileStem('  Unser Zuhause: Köln/Süd! '), 'unser-zuhause-koeln-sued'); assert.equal(fileStem('Côte d’Azur'), 'cote-d-azur');
+  for (const t of ['', '  ', '../..', '東京']) assert.equal(fileStem(t), 'karte');
 });
