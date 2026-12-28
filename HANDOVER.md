@@ -99,17 +99,12 @@ Reihen und Spalten über `+`/`−` am Rahmen, Drehgriff, Meldung oder Verbreiter
 - **Unsichere Stellen** der Stereomessung: Endpunkt `/api/unsicher/<id>`, Anzeige in der Ansicht „Höhenquellen“.
 - **Titel:** Die Messung hat ein eigenes Namensfeld. Ein Sockeltitel aus der Ortssuche verschwindet, wenn der Ort den Ausschnitt verlässt.
 
-### 6. Offen, als Nächstes: Stereomessung in drei Farbkanälen
-**Schon da:** `server/daten/Torres_del_Paine_v2_stereo.tif`, das verbesserte Gelände des ganzen Massivs (24,6 × 14,6 km, 10 m, UTM 18S). Das Tool lädt es ohne Codeänderung, in Auswahl und „beste verfügbare“. Dort gewinnt bei gleicher Auflösung die alphabetisch letzte Datei, daher der Name mit „v2“. Die ältere `Torres_del_Paine_stereo.tif` bleibt vorerst zum Vergleich, erst nach Rückfrage löschen. Zum Ansehen Vorlage „Berge“ nehmen: Die Stadt-Glättung von 1,5 mm bügelt die Türme weg.
+### 6. Geprüft, nicht übernommen: Stereomessung in drei Farbkanälen
+Das Verfahren ist gebaut (`gruendlich()` in `stereo/hoehen_stereo.py`), aber **nur auf der Kommandozeile** mit `--gruendlich`, nicht im Tool. Die Abnahme „Fehler steigt an keinem der vier Berge“ ist nicht erfüllt: Matterhorn, Eiger und Triglav werden etwas besser, Romsdal etwas schlechter, bei dreifacher Rechenzeit. Zahlen in `PLAN-hoehenquellen.md`. Keine der geprüften Varianten (ohne Glätten, ohne Kappen, Mittelwert, ein anderer Einzelkanal) hält überall. An Torres del Paine gibt es weiterhin keine genauen Vergleichsdaten.
 
-**Aufgabe:** Das Verfahren in `stereo/` einbauen, damit jede neue Messung davon profitiert.
-1. `stereo/daten.py` lädt bisher nur `f['assets']['nir']`. Den Kanal wählbar machen und dieselben Aufnahmen auch mit `red` und `green` lesen.
-2. `messung()` und `putzen()` je Kanal laufen lassen, dann je Bildpunkt den Median nehmen. Punkte mit Unsicherheit über 40 m vorher weglassen, sofern ein anderer Kanal dort etwas hat.
-3. Unsicherheit = Maximum aus dem Median der drei Unsicherheiten und der Streuung zwischen den Kanälen. Nach `.unsicher` schreiben wie bisher.
-4. Unruhige Stellen vertrauensgewichtet glätten, schmale Restspitzen kappen. Vorlage: `torres-del-paine-wallart/gelaende.py`. Die Sonderregel für den Westen und die feste Gipfelliste dort sind **nur** für Torres del Paine und gehören nicht ins allgemeine Verfahren.
-5. Im Tool als Option „gründlich“ anbieten. Rechenzeit grob dreifach, auf dem Raspberry die Kanäle nacheinander rechnen (Arbeitsspeicher).
+**Dabei für die normale Messung verbessert:** Es werden nur noch die Bilder geladen, die wirklich gebraucht werden (vorher brachen auf dem Raspberry viele Downloads ab), und jedes bis zu dreimal versucht, weil der Bilderserver zeitweise stockt. Die Bilder liegen während der Messung in `server/daten/.bilder_…` statt im Arbeitsspeicher, unter 6 GB RAM wird in kleineren Teilen gerechnet.
 
-**Abnahme:** Matterhorn, Eiger, Triglav und Romsdal gegen die amtlichen Höhen (Tabelle in `PLAN-hoehenquellen.md`). Nur übernehmen, wenn der Fehler dort nicht steigt. An Torres del Paine war das Ergebnis sichtbar ruhiger, gegen genaue Vergleichsdaten ist es aber **noch nicht** geprüft.
+**Gelände Torres del Paine:** `server/daten/Torres_del_Paine_v2_stereo.tif` lädt das Tool automatisch, bei gleicher Auflösung gewinnt die alphabetisch letzte Datei. Die ältere `Torres_del_Paine_stereo.tif` bleibt zum Vergleich, erst nach Rückfrage löschen. Zum Ansehen Vorlage „Berge“ nehmen: Die Stadt-Glättung von 1,5 mm bügelt die Türme weg.
 
 ### Zurückgestellt (Entscheidung vom 28.12.2026)
 Einzelbäume aus OpenStreetMap, Ebenen auf vier Filamente gruppieren, Pléiades-Gletscherdaten (Import ist vorbereitet, Lizenz nicht kommerziell), Thüringen (Dienst antwortete nicht).
@@ -136,6 +131,7 @@ Node 22, Python 3.
     npm run build
     cp dist/index.html server/layerland.html
     python server/test_server.py      # 15 Tests, braucht server/requirements.txt
+    python stereo/test_stereo.py      # 8 Tests, braucht stereo/requirements.txt
 
 **Wichtig:** Der Server liefert `server/layerland.html` aus. Ohne das Kopieren nach dem Bauen sieht man Änderungen nicht. Das Bauen geht auch auf dem Laptop.
 
