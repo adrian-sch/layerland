@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Module from 'manifold-3d';
-import { buildDecks, type Span } from '../src/bridges';
+import { archOpenings, buildDecks, type Span } from '../src/bridges';
 import { Frame, bboxOf, layout, stretch, type Pt, type Side } from '../src/geo';
 import { addLandmarks, readGlb, toArea, type Model } from '../src/landmarks';
+import { GROUPS, LAYERS } from '../src/layers';
 import { ModelBuilder, touchingEdges } from '../src/model';
 import { extract, type Area } from '../src/osm';
 import { toTags } from '../src/overture';
@@ -34,6 +35,33 @@ test('Brückenkörper: geschlossen, trägt Straßen- und Bahnbrücke, eigene Str
     assert.ok(Math.abs(sum - m.volume()) < sum * 2e-3, `${mode}: ${sum} ${m.volume()}`); assert.ok(m.boundingBox().max[2] > 23.3, 'Fahrbahn über dem Tal'); m.delete();
   }
 });
+test('Unterbau der Brücken: jede Form geschlossen, Farbteile ergeben das ganze Modell, Bögen sind offen', async () => {
+  const wasm = await Module(); wasm.setup(); const F = new Frame(p), tours = [{ name: 'T', color: '#f00', on: true, segments: [[F.toLonLat(-45, 0.2), F.toLonLat(45, 0.2)]] }], size: Record<string, number> = {};
+  const river: Pt[] = [[3, -49], [3, 49]], house: Pt[] = [[-6, -3], [-3, -3], [-3, 3], [-6, 3]];
+  for (const bridges of ['wall', 'wide', 'dam', 'arch'] as const) for (const T of [[], tours]) for (const mode of ['single', 'color'] as const) {
+    const P: Params = { ...p, bridges, tours: T }, spans = [span([[-35, 0], [0, 0]]), span([[0, 0], [35, 0]]), span([[-35, 1.2], [35, 1.2]]), span([[-35, -20], [35, 20]], 'road')];
+    const feat = { areas: { building: [{ rings: [house], bbox: bboxOf(house), height: 15 }] }, lines: { water: [{ pts: river, width: 3, bbox: bboxOf(river) }] }, notes: [], decks: buildDecks(P, field, spans) }, out = new ModelBuilder(wasm, P, field, feat).build(layout(P).tiles[0], mode); let sum = 0;
+    for (const b of out) {
+      const m = new wasm.Manifold(new wasm.Mesh({ numProp: 3, vertProperties: b.pos, triVerts: b.tri })); assert.equal(m.status(), 'NoError'); assert.equal(touchingEdges(b.pos, b.tri).length, 0, `${bridges} ${b.id}`); sum += m.volume();
+      if (b.id === 'base' || b.id === 'model') assert.equal(m.decompose().filter((q) => q.volume() > 0.5).length, 1, `${bridges}: nichts schwebt lose`);
+      m.delete();
+    }
+    const key = bridges + T.length; if (mode === 'single') size[key] = sum; else assert.ok(Math.abs(sum - size[key]) < sum * 2e-3, `${key}: ${sum} ${size[key]}`);
+  }
+  assert.ok(size.arch0 < size.wall0 && size.wall0 < size.wide0 && size.wide0 < size.dam0, JSON.stringify(size));
+  const arch: Params = { ...p, bridges: 'arch' }, o = archOpenings(arch, field, buildDecks(arch, field, [span([[-35, 0], [0, 0]]), span([[0, 0], [35, 0]]), span([[-35, 1.2], [35, 1.2]])]));
+  assert.ok(o.length >= 4, `${o.length} Bögen`); assert.ok(o.every((a) => a.span <= 7 && a.left + a.right > 2.4), 'gemeinsame Öffnung für beide Gleise');
+  assert.equal(new Set(o.map((a) => a.x.toFixed(1))).size, o.length, 'keine doppelten Bögen');
+});
+test('Brückengleis läuft unter Bögen nicht noch einmal durchs Tal, ein querendes Gleis schon', async () => {
+  const wasm = await Module(); wasm.setup(); const arch: Params = { ...p, bridges: 'arch' }, o = archOpenings(arch, field, buildDecks(arch, field, [span([[-35, 0], [35, 0]])]));
+  const track: Pt[] = [[-49, 0], [49, 0]], other: Pt[] = [[o[2].x, -49], [o[2].x, 49]], low = (lines: Pt[][]) => {
+    const b = new ModelBuilder(wasm, arch, field, { areas: {}, lines: { rail: lines.map((pts) => ({ pts, width: 0.8, bbox: bboxOf(pts) })) }, notes: [], decks: buildDecks(arch, field, [span([[-35, 0], [35, 0]])]) }).build(layout(arch).tiles[0], 'color').find((q) => q.id === 'rail')!;
+const solid = new wasm.Manifold(new wasm.Mesh({ numProp: 3, vertProperties: b.pos, triVerts: b.tri })), box = wasm.Manifold.cube([0.6, 0.6, 14], true).translate(o[2].x, 0, 7), v = solid.intersect(box).volume(); solid.delete(); return v; // Taldurchgang unter dem Bogen
+  };
+  assert.ok(low([track]) < 1e-6); assert.ok(low([track, other]) > 0);
+});
+test('Menü: jede Ebene steht genau einmal in einer Gruppe', () => { assert.deepEqual(GROUPS.flatMap((g) => g.ids).sort(), LAYERS.map((l) => l.id).sort()); });
 test('Brücken aus Kartendaten: Overture liefert nur die Fahrbahn, OpenStreetMap die ganze Straße', () => {
   const t = toTags('infrastructure', { subtype: 'bridge', class: 'bridge', source_tags: '{"railway":"rail","height":"107"}' }, 2)!; assert.deepEqual(t, { bridge: 'only', railway: 'rail' });
   assert.equal(toTags('infrastructure', { subtype: 'bridge', class: 'bridge_support', source_tags: '{}' }, 2), null); assert.equal(toTags('infrastructure', { subtype: 'transportation', class: 'street_lamp' }, 1), null);
@@ -41,7 +69,7 @@ test('Brücken aus Kartendaten: Overture liefert nur die Fahrbahn, OpenStreetMap
   const F = new Frame(p), line = [[F.toLonLat(-10, 0), F.toLonLat(10, 0)]], el = (tags: Record<string, string>, id: number) => ({ type: 'way' as const, id, tags, lines: line });
   const f = extract(p, [el(t, 1), el({ highway: 'primary', bridge: 'yes' }, 2), el({ highway: 'raceway' }, 3)]);
   assert.equal(f.spans!.length, 2); assert.equal(f.lines.rail.length, 0); assert.equal(f.lines.road.length, 1); assert.equal(f.lines.raceway.length, 1);
-  assert.equal(extract({ ...p, bridges: false }, [el(t, 1)]).spans!.length, 0);
+  assert.equal(extract({ ...p, bridges: 'flat' }, [el(t, 1)]).spans!.length, 0);
 });
 
 /** Quader b × t × h Meter als GLB, y zeigt nach oben; mit verschobenem und skaliertem Knoten */

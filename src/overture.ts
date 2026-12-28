@@ -242,7 +242,7 @@ export async function loadPeaks(p: Params): Promise<Peak[] | null> {
 
 export async function loadOverture(p: Params, progress: (s: string, f: number) => void): Promise<OsmElement[]> {
   const F = new Frame(p), L = layout(p), ids = activeLayers(p, F.n).map((l) => l.id);
-  const themes = (Object.keys(THEMES) as Theme[]).filter((t) => (t === 'buildings' ? ids.includes('building') : t === 'transportation' ? ids.some((i) => ['road', 'rail', 'tram'].includes(i)) : (p.bridges && p.terrain) || ids.some((i) => !['building', 'raceway', 'road', 'rail', 'tram'].includes(i))));
+  const themes = (Object.keys(THEMES) as Theme[]).filter((t) => (t === 'buildings' ? ids.includes('building') : t === 'transportation' ? ids.some((i) => ['road', 'rail', 'tram'].includes(i)) : (p.bridges !== 'flat' && p.terrain) || ids.some((i) => !['building', 'raceway', 'road', 'rail', 'tram'].includes(i))));
   if (!themes.length) return [];
   const [s, w, n, e] = F.geoBounds(L.width * 1.02, L.height * 1.02);
   const jobs: { theme: Theme; z: number; x: number; y: number }[] = [];

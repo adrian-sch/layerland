@@ -1,6 +1,7 @@
 # Nur was das Image braucht
 *
 !server/server.py
+!server/hessen_lod2.json
 !server/layerland.html
 !server/requirements.txt
 !stereo/*.py

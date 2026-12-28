@@ -247,7 +247,7 @@ export function extract(p: Params, els: OsmElement[], fine = false): Features {
       if (s) {
         pts ??= (el.lines ? el.lines.map(ll) : [conv(el.geometry)]).map((q) => simplify(q, TOL));
         const width = Math.max((s.width * 1000) / F.n, (l.minWidth ?? 0.6) * s.weight);
-        if (p.bridges && t.bridge && t.bridge !== 'no' && l.id !== 'lift') for (const q of pts) if (q.length > 1) spans.push({ layer: l.id, pts: q, width });
+        if (p.bridges !== 'flat' && t.bridge && t.bridge !== 'no' && l.id !== 'lift') for (const q of pts) if (q.length > 1) spans.push({ layer: l.id, pts: q, width });
         if (t.bridge !== 'only') for (const q of pts) if (q.length > 1) lines[l.id].push({ pts: q, width, bbox: bboxOf(q), ...(t.waterway === 'stream' && { minor: true }) });
       }
     }

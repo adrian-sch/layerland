@@ -1,5 +1,5 @@
 """Prüft den Server mit künstlichen Höhendaten:  python test_server.py"""
-import functools, gzip, io, json, tempfile, threading, time, unittest, urllib.error, urllib.request, zipfile
+import functools, gzip, io, json, re, tempfile, threading, time, unittest, urllib.error, urllib.request, zipfile
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -168,25 +168,68 @@ class Gebaeude(unittest.TestCase):
 </bldg:Building>
 """
 
+    GANZ = GML + b'</core:CityModel>\n'
+
+    def setUp(self):
+        class Quelle(SimpleHTTPRequestHandler):
+            """Dateien mit Teilabruf, wie ihn die Landesserver können"""
+            def log_message(self, *a): pass
+            def do_GET(self):
+                p = Path(self.translate_path(self.path))
+                if not p.is_file(): return self.send_error(404)
+                b = p.read_bytes(); m = re.match(r'bytes=(\d+)-(\d+)', self.headers.get('Range', '')); teil = b[int(m[1]):int(m[2]) + 1] if m else b
+                self.send_response(206 if m else 200); self.send_header('Content-Type', 'text/html' if p.suffix == '.html' else 'application/octet-stream'); self.send_header('Content-Length', str(len(teil)))
+                if m: self.send_header('Content-Range', f'bytes {m[1]}-{m[2]}/{len(b)}')
+                self.end_headers(); self.wfile.write(teil)
+        self.tmp = tempfile.TemporaryDirectory(); self.r = r = Path(self.tmp.name); (r / 'daten').mkdir()
+        self.quelle = ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Quelle, directory=r)); u = f'http://127.0.0.1:{self.quelle.server_port}/'
+        g = server.Gebaeude(r / 'daten/.gebaeude', {
+            'NW': ('gml', u + '{e}_{n}.gml', 1, (280, 5577), (531, 5820)), 'BW': ('zip', u + '{e}_{n}.zip', 2, (387, 5260), (613, 5520)), 'TH': ('gml', u + 'stoerung.html', 1, (280, 5577), (531, 5820)),
+            'HB': ('land', [u + 'a.zip', u + 'b.zip'], 2, (464, 5872), (502, 5942)), 'HE': ('hessen', u + '{datei}', 1, (410, 5470), (590, 5725))})
+        self.s = ThreadingHTTPServer(('127.0.0.1', 0), server.handler(server.Bestand(r / 'daten'), r / 'x.html', None, gebaeude=g))
+        for x in (self.quelle, self.s): threading.Thread(target=x.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        for x in (self.quelle, self.s): x.shutdown(); x.server_close()
+        self.tmp.cleanup()
+
+    def hole(self, k): return gzip.decompress(urllib.request.urlopen(f'http://127.0.0.1:{self.s.server_port}/api/gebaeude/{k}').read())
+    def fehler(self, k):
+        with self.assertRaises(urllib.error.HTTPError) as f: self.hole(k)
+        self.assertEqual(f.exception.code, 400)
+
     def test_kuerzt_und_merkt_sich(self):
-        with tempfile.TemporaryDirectory() as t:
-            r = Path(t); (r / 'daten').mkdir(); q = r / 'LoD2_32_393_5690_1_NW.gml'; q.write_bytes(self.GML + b'</core:CityModel>\n')
-            (r / 'LoD2_32_394_5690_1_NW.gml').write_bytes(self.GML)
-            quelle = ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(SimpleHTTPRequestHandler, directory=t))
-            g = server.Gebaeude(r / 'daten/.gebaeude', f'http://127.0.0.1:{quelle.server_port}/')
-            s = ThreadingHTTPServer(('127.0.0.1', 0), server.handler(server.Bestand(r / 'daten'), r / 'x.html', None, gebaeude=g))
-            for x in (quelle, s): threading.Thread(target=x.serve_forever, daemon=True).start()
-            hole = lambda k: urllib.request.urlopen(f'http://127.0.0.1:{s.server_port}/api/gebaeude/{k}').read()
-            try:
-                a = gzip.decompress(hole('393_5690')); self.assertIn(b'1 2 3', a); self.assertNotIn(b'9 9 9', a); self.assertNotIn(b'gml:id', a); self.assertTrue(a.strip().endswith(b'</bldg:Building>'))
-                q.unlink(); self.assertEqual(gzip.decompress(hole('393_5690')), a)  # liegt schon bereit
-                self.assertEqual(gzip.decompress(hole('300_5700')), b'')  # keine Kachel
-                for k in ('394_5690', '100_5690'):  # abgebrochen, außerhalb
-                    with self.assertRaises(urllib.error.HTTPError) as f: hole(k)
-                    self.assertEqual(f.exception.code, 400)
-                self.assertEqual(sorted(f.name for f in (r / 'daten/.gebaeude').iterdir()), ['300_5700.gml.gz', '393_5690.gml.gz'])
-            finally:
-                for x in (quelle, s): x.shutdown(); x.server_close()
+        q = self.r / '393_5690.gml'; q.write_bytes(self.GANZ); (self.r / '394_5690.gml').write_bytes(self.GML); (self.r / '395_5690.gml').write_bytes(self.GML + b'</CityModel>'); (self.r / 'stoerung.html').write_text('Baustelle')
+        a = self.hole('NW_393_5690'); self.assertIn(b'1 2 3', a); self.assertNotIn(b'9 9 9', a); self.assertNotIn(b'gml:id', a); self.assertTrue(a.strip().endswith(b'</bldg:Building>'))
+        q.unlink(); self.assertEqual(self.hole('NW_393_5690'), a)  # liegt schon bereit
+        self.assertEqual(self.hole('NW_395_5690'), a)  # Bayern: Wurzel ohne Vorsatz
+        self.assertEqual(self.hole('NW_300_5700'), b'')  # keine Kachel
+        for k in ('NW_394_5690', 'NW_100_5690', 'XX_393_5690', 'BW_514_5402', 'TH_393_5690'): self.fehler(k)  # abgebrochen, außerhalb, kein Land, neben dem Raster, Störungsseite
+        self.assertEqual(sorted(f.name for f in (self.r / 'daten/.gebaeude').iterdir()), ['NW_300_5700.gml.gz', 'NW_393_5690.gml.gz', 'NW_395_5690.gml.gz'])
+
+    def test_stuecke_ueber_blockgrenzen(self):
+        haus = self.GML.split(b'\n', 1)[1]; viele = b'<core:CityModel>\n' + haus * 9000 + b'</core:CityModel>'; self.assertGreater(len(viele), 3 << 20)
+        (self.r / '393_5690.gml').write_bytes(viele); a = self.hole('NW_393_5690')
+        self.assertEqual((a.count(b'1 2 3'), a.count(b'9 9 9'), a.count(b'</bldg:Building>')), (9000, 0, 9000))
+
+    def test_archive(self):
+        with zipfile.ZipFile(self.r / '513_5402.zip', 'w', zipfile.ZIP_DEFLATED) as z:
+            for k in ('x_1_BW.gml', 'y_1_BW.gml', 'liesmich.pdf'): z.writestr('o/' + k, self.GANZ)
+        self.assertEqual(self.hole('BW_513_5402').count(b'</bldg:Building>'), 2)
+        innen = io.BytesIO()  # Bremen: Archiv im Archiv
+        with zipfile.ZipFile(innen, 'w', zipfile.ZIP_DEFLATED) as z: z.writestr('o/LoD2_32_486_5880_2_HB.gml', self.GANZ); z.writestr('o/LoD2_32_488_5880_2_HB.gml', self.GANZ)
+        with zipfile.ZipFile(self.r / 'a.zip', 'w') as z: z.writestr('innen.zip', innen.getvalue())
+        with zipfile.ZipFile(self.r / 'b.zip', 'w') as z: z.writestr('LoD2_32_486_5880_2_HB.gml', self.GANZ); z.writestr('LoD2_32_468_5930_2_HB.gml', self.GANZ)
+        self.assertEqual([self.hole(k).count(b'</bldg:Building>') for k in ('HB_486_5880', 'HB_488_5880', 'HB_490_5880')], [2, 1, 0])  # in beiden, in einem, in keinem
+
+    def test_hessen_schneidet_gemeinden_zu(self):
+        kreis, name, box = next((k.split('/')[0], k, b) for k, b in json.loads((server.HERE / 'hessen_lod2.json').read_text()).items() if b[2] - b[0] > 3000)
+        e, n = box[0] // 1000 + 1, box[1] // 1000 + 1; haus = lambda x: f'<bldg:Building gml:id="a">\n<bldg:RoofSurface>\n<gml:Polygon>\n<gml:posList>{x} {n * 1000 + 5}.5 9</gml:posList>\n</bldg:RoofSurface>\n</bldg:Building>\n'
+        for k, b in json.loads((server.HERE / 'hessen_lod2.json').read_text()).items():
+            if b[0] < e * 1000 + 1000 and b[2] > e * 1000 and b[1] < n * 1000 + 1000 and b[3] > n * 1000:
+                (self.r / k).parent.mkdir(exist_ok=True)
+                with zipfile.ZipFile(self.r / k, 'w') as z: z.writestr('g.gml', '<core:CityModel>\n' + ((haus(e * 1000 + 1) + haus(e * 1000 + 1001)) if k == name else '') + '</core:CityModel>')
+        a = self.hole(f'HE_{e}_{n}'); self.assertEqual(a.count(b'</bldg:Building>'), 1); self.assertIn(b'%d ' % (e * 1000 + 1), a)
 
 
 class Baeume(unittest.TestCase):
