@@ -62,6 +62,14 @@ Schriften: Montserrat, Barlow Condensed, Zilla Slab (SIL Open Font License, Text
 - **Satteldächer ergänzen:** Kleine, rechteckige Häuser ohne Angabe bekommen zusätzlich ein Satteldach. Das ist geraten.
 - **alle flach**
 
+**Amtliche Gebäudemodelle** (`src/lod2.ts`, standardmäßig an) ersetzen in Nordrhein-Westfalen die Gebäude der Karte: Grundriss und jede Dachfläche stammen aus dem 3D-Gebäudemodell LoD2 von Geobasis NRW.
+
+- Gilt bis Maßstab 1 : 20.000 und höchstens etwa 6 × 6 km, darüber stehen die Gebäude der Karte. „Alle flach“ schaltet sie ab.
+- Gebäude, die nur die Karte kennt (etwa Neubauten), bleiben stehen.
+- Eine Stadtkachel von 1 km² hat 40 bis 100 MB. Der Server kürzt sie auf etwa 1 % und legt sie unter `server/daten/.gebaeude` ab (Endpunkt `/api/gebaeude/<Ost>_<Nord>`). Beim ersten Mal dauert das je Kachel etwa 15 bis 45 Sekunden, danach geht es sofort.
+- Ohne Server lädt der Browser direkt vom Land, höchstens 150 MB.
+- Lizenz: Datenlizenz Deutschland – Zero – Version 2.0, frei nutzbar, auch gewerblich.
+
 Bei vereinfachter Karte (ab 1 : 20.000) bleiben die Häuserblöcke flach.
 
 ## Wahrzeichen
@@ -115,8 +123,8 @@ Sinnvolle nächste Schritte:
 
 ## Datenquellen
 
-© OpenStreetMap contributors, Overture Maps Foundation (ODbL) über Overture-Kacheln, Overpass, Nominatim und Photon (Komoot), Rennstrecken über OpenFreeMap (© OpenMapTiles), Wahrzeichen aus dem 3D Model Repository, Kartenbild OpenStreetMap/OpenTopoMap, Höhen aus den AWS Terrain Tiles, Baumhöhen von Meta und World Resources Institute (CC BY 4.0, Bilder © 2016 Maxar). Bei Weitergabe die Quellen nennen; `QUELLEN.txt` liegt jedem ZIP bei.
+© OpenStreetMap contributors, Overture Maps Foundation (ODbL) über Overture-Kacheln, Overpass, Nominatim und Photon (Komoot), Gebäude in Nordrhein-Westfalen von Geobasis NRW (dl-de/zero-2-0), Rennstrecken über OpenFreeMap (© OpenMapTiles), Wahrzeichen aus dem 3D Model Repository, Kartenbild OpenStreetMap/OpenTopoMap, Höhen aus den AWS Terrain Tiles, Baumhöhen von Meta und World Resources Institute (CC BY 4.0, Bilder © 2016 Maxar). Bei Weitergabe die Quellen nennen; `QUELLEN.txt` liegt jedem ZIP bei.
 
 ## Aufbau
 
-`layers.ts` Ebenen · `geo.ts` Projektion und Kachelraster · `terrain.ts` Höhen · `overture.ts` Kacheln laden und übersetzen · `osm.ts` Overpass-Abfrage und Aufbereitung · `generalize.ts` Vereinfachung · `gpx.ts` Touren · `peaks.ts` Gipfel · `trees.ts` geschätzte Bäume · `canopy.ts` gemessene Bäume · `roofs.ts` Dachformen · `landmarks.ts` Wahrzeichen · `bridges.ts` Brücken · `plinth.ts` Sockel · `model.ts` Geometrie (manifold-3d) · `export.ts` STL/3MF/ZIP · `worker.ts` Hintergrundberechnung · `map.ts`, `preview.ts`, `main.ts` Oberfläche
+`layers.ts` Ebenen · `geo.ts` Projektion und Kachelraster · `terrain.ts` Höhen · `overture.ts` Kacheln laden und übersetzen · `lod2.ts` amtliche Gebäude · `osm.ts` Overpass-Abfrage und Aufbereitung · `generalize.ts` Vereinfachung · `gpx.ts` Touren · `peaks.ts` Gipfel · `trees.ts` geschätzte Bäume · `canopy.ts` gemessene Bäume · `roofs.ts` Dachformen · `landmarks.ts` Wahrzeichen · `bridges.ts` Brücken · `plinth.ts` Sockel · `model.ts` Geometrie (manifold-3d) · `export.ts` STL/3MF/ZIP · `worker.ts` Hintergrundberechnung · `map.ts`, `preview.ts`, `main.ts` Oberfläche

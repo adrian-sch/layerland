@@ -3,6 +3,7 @@ dist/
 __pycache__/
 .venv/
 .index.json
+server/daten/.gebaeude/
 *.log
 wandbild/arbeit/
 wandbild/ausgabe/

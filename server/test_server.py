@@ -1,6 +1,6 @@
 """Prüft den Server mit künstlichen Höhendaten:  python test_server.py"""
-import io, json, tempfile, threading, time, unittest, urllib.error, urllib.request, zipfile
-from http.server import ThreadingHTTPServer
+import functools, gzip, io, json, tempfile, threading, time, unittest, urllib.error, urllib.request, zipfile
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import numpy as np
@@ -149,6 +149,44 @@ class Vorrang(unittest.TestCase):
                 with rasterio.open(d / name, 'w', driver='GTiff', width=n, height=n, count=1, dtype='float32', crs='EPSG:3857', nodata=-9999, transform=from_origin(0, 2000, res, res)) as q: q.write(a, 1)
             b = server.Bestand(r); s = b.scan()[0]; z = b.cut(s['id'], (0, 0, 2000, 2000), 100, 100)
             self.assertEqual(s['resolution'], 2); self.assertTrue((z[:, 30:] == 1000).all()); self.assertTrue((z[5:-5, 2:20] == 2000).all())
+
+
+class Gebaeude(unittest.TestCase):
+    GML = b"""<core:CityModel>
+<bldg:Building gml:id="a">
+<bldg:lod2Solid>
+<gml:surfaceMember xlink:href="#x"/>
+</bldg:lod2Solid>
+<bldg:WallSurface gml:id="w">
+<gml:Polygon gml:id="p">
+<gml:posList srsDimension="3">9 9 9</gml:posList>
+</bldg:WallSurface>
+<bldg:RoofSurface gml:id="r">
+<gml:Polygon gml:id="q">
+<gml:posList srsDimension="3">1 2 3</gml:posList>
+</bldg:RoofSurface>
+</bldg:Building>
+"""
+
+    def test_kuerzt_und_merkt_sich(self):
+        with tempfile.TemporaryDirectory() as t:
+            r = Path(t); (r / 'daten').mkdir(); q = r / 'LoD2_32_393_5690_1_NW.gml'; q.write_bytes(self.GML + b'</core:CityModel>\n')
+            (r / 'LoD2_32_394_5690_1_NW.gml').write_bytes(self.GML)
+            quelle = ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(SimpleHTTPRequestHandler, directory=t))
+            g = server.Gebaeude(r / 'daten/.gebaeude', f'http://127.0.0.1:{quelle.server_port}/')
+            s = ThreadingHTTPServer(('127.0.0.1', 0), server.handler(server.Bestand(r / 'daten'), r / 'x.html', None, gebaeude=g))
+            for x in (quelle, s): threading.Thread(target=x.serve_forever, daemon=True).start()
+            hole = lambda k: urllib.request.urlopen(f'http://127.0.0.1:{s.server_port}/api/gebaeude/{k}').read()
+            try:
+                a = gzip.decompress(hole('393_5690')); self.assertIn(b'1 2 3', a); self.assertNotIn(b'9 9 9', a); self.assertNotIn(b'gml:id', a); self.assertTrue(a.strip().endswith(b'</bldg:Building>'))
+                q.unlink(); self.assertEqual(gzip.decompress(hole('393_5690')), a)  # liegt schon bereit
+                self.assertEqual(gzip.decompress(hole('300_5700')), b'')  # keine Kachel
+                for k in ('394_5690', '100_5690'):  # abgebrochen, außerhalb
+                    with self.assertRaises(urllib.error.HTTPError) as f: hole(k)
+                    self.assertEqual(f.exception.code, 400)
+                self.assertEqual(sorted(f.name for f in (r / 'daten/.gebaeude').iterdir()), ['300_5700.gml.gz', '393_5690.gml.gz'])
+            finally:
+                for x in (quelle, s): x.shutdown(); x.server_close()
 
 
 class Baeume(unittest.TestCase):

@@ -28,6 +28,8 @@ export interface Params {
   /** Dachformen: aus den Kartendaten, zusätzlich angenommene Satteldächer oder alles flach */
   roofs: 'data' | 'guess' | 'flat';
   /** Wahrzeichen als 3D-Modell aus dem 3D Model Repository */
+  /** Amtliche Gebäude mit echten Dachflächen, wo es sie gibt (NRW) */
+  lod2: boolean;
   landmarks: boolean;
   /** Brücken als erhöhte, massive Fahrbahn statt durch das Tal */
   bridges: boolean;
@@ -81,7 +83,7 @@ const layerSet = (...on: string[]) =>
 
 const COMMON = {
   rotation: 0, shape: 'rect' as Shape, tileW: 150, tileH: 150, gap: 0.2, base: 3, clampSea: true, dem: 'auto', peaks: false, trees: 'off' as const, treeSource: 'measured' as const, treeSize: 2.4, treeDensity: 'medium' as const, ...PLINTH,
-  buildingMult: 1, roofs: 'data' as const, landmarks: true, bridges: true, minBuilding: 0.8, nozzle: 0.4, fine: 'warn' as const, roadDetail: 0, source: 'overture' as const, simplifyMap: 'auto' as const, colorDepth: 0.8, tourWidth: 1.2, tourRelief: 0.8, mono: false, monoColor: '#f3f2ee', tourFit: 0.15, tours: [] as Tour[],
+  buildingMult: 1, roofs: 'data' as const, lod2: true, landmarks: true, bridges: true, minBuilding: 0.8, nozzle: 0.4, fine: 'warn' as const, roadDetail: 0, source: 'overture' as const, simplifyMap: 'auto' as const, colorDepth: 0.8, tourWidth: 1.2, tourRelief: 0.8, mono: false, monoColor: '#f3f2ee', tourFit: 0.15, tours: [] as Tour[],
 };
 export const cityPreset = (): Params => ({
   ...COMMON, lat: 47.9959, lon: 7.8522, groundWidth: 2400, cols: 2, rows: 2, terrain: true, zMult: 1, smooth: 1.5,

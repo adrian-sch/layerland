@@ -57,7 +57,8 @@ function sync(structure: boolean) {
   $('#treeOpts').hidden = !p.layers.forest.on; $('#treeMore').hidden = !trees; $('#treeDensityRow').hidden = trees !== 'blobs';
   const treeText = p.treeSource === 'forest' ? 'Zufällig verteilt auf den Waldflächen der Karte.' : own ? 'Standort und Höhe aus einer Satellitenkarte (Meta/WRI), auch in Parks und an Straßen.' : 'Gemessene Bäume brauchen den Layerland-Server. Ohne ihn stehen sie geschätzt auf den Waldflächen.';
   $('#treeHint').textContent = p.trees === 'auto' ? `Bei diesem Maßstab: ${trees === 'rough' ? 'Kronendach' : 'einzelne Bäume'}, Wechsel bei 1 : ${de(ROUGH_FROM)}. ${treeText}` : treeText;
-  $('#markRow').hidden = $('#roofRow').hidden = $('#roofHint').hidden = !p.layers.building.on;
+  $('#lod2Row').hidden = $('#markRow').hidden = $('#roofRow').hidden = $('#roofHint').hidden = !p.layers.building.on;
+  $<HTMLInputElement>('#lod2Row input').disabled = p.roofs === 'flat';
   $('#roofHint').textContent = p.roofs === 'data' ? 'Dachformen, soweit sie in den Kartendaten stehen, sonst flach.' : p.roofs === 'guess' ? 'Kleine, rechteckige Häuser ohne Dachangabe bekommen ein angenommenes Satteldach.' : 'Alle Gebäude bekommen ein ebenes Dach.';
   $('#fineHint').textContent = `Druckbar sind Wände ab ${de(2 * p.nozzle, 2)} mm und Linien ab ${de(1.1 * p.nozzle, 2)} mm. ${p.fine === 'thicken' ? 'Schmalere Teile werden verbreitert, winzige Restflächen entfallen.' : 'Schmalere Teile werden nach dem Berechnen gemeldet.'}`;
   const single = layout(p).tiles.length === 1;
@@ -345,7 +346,7 @@ $('#demo').onclick = () => void addGpx([new File([demoGpx], 'Mirador Base Torres
 $$('[data-preset]').forEach((b) => b.addEventListener('click', () => { 
   // Der gewählte Ort bleibt; nur Stil und Größe wechseln.
   const make = { city: cityPreset, overview: overviewPreset, mountain: mountainPreset }[b.dataset.preset as 'city']!;
-  set({ ...make(), lat: p.lat, lon: p.lon, source: p.source, tours: p.tours, tourWidth: p.tourWidth, tourRelief: p.tourRelief, tourFit: p.tourFit, mono: p.mono, monoColor: p.monoColor, dem: p.dem, nozzle: p.nozzle, fine: p.fine, roofs: p.roofs, landmarks: p.landmarks, bridges: p.bridges, treeSource: p.treeSource, ...Object.fromEntries(Object.entries(p).filter(([k]) => k.startsWith('plinth'))) }, true); toMap(); map.fit(); }));
+  set({ ...make(), lat: p.lat, lon: p.lon, source: p.source, tours: p.tours, tourWidth: p.tourWidth, tourRelief: p.tourRelief, tourFit: p.tourFit, mono: p.mono, monoColor: p.monoColor, dem: p.dem, nozzle: p.nozzle, fine: p.fine, roofs: p.roofs, lod2: p.lod2, landmarks: p.landmarks, bridges: p.bridges, treeSource: p.treeSource, ...Object.fromEntries(Object.entries(p).filter(([k]) => k.startsWith('plinth'))) }, true); toMap(); map.fit(); }));
 $$('[data-format]').forEach((b) => b.addEventListener('click', () => download(b.dataset.format as Format)));
 $('#here').onclick = () => { const c = map.map.getCenter(); toMap(); set({ lat: c.lat, lon: c.lng }); };
 $('#go').onclick = search;

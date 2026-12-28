@@ -55,15 +55,15 @@ Geprüft: alle 64 Kacheln und alle Farbteile geschlossen, je Kachel ein Körper,
 
 ## Aufgaben
 
-### 1. Echte Dächer: Stufe 1 erledigt (28.12.2026)
-`src/roofs.ts` baut Dachformen aus Overture und OpenStreetMap, geratene Satteldächer sind abschaltbar und standardmäßig aus. Geprüft mit `test/stadt.ts` an Hagen und Freiburg: alle Körper geschlossen.
+### 1. Echte Dächer: Stufe 1 und 2 (NRW) erledigt (28.12.2026)
+Stufe 1: `src/roofs.ts` baut Dachformen aus Overture und OpenStreetMap, geratene Satteldächer sind abschaltbar und standardmäßig aus.
 
-Offen ist Stufe 2, die genauen Gebäudemodelle LoD2 (Hagen hat in Overture nur für etwa 10 % der Gebäude eine Form). Noch **nicht geprüft**:
-- NRW LoD2: Downloadweg, Format (vermutlich CityGML), Kachelung, Lizenz.
-- NRW-Oberflächenmodell (DOM1) und nDOM50. Der Open-Data-Katalog sagt „keine Zugriffsbeschränkungen“, hat aber auch ein Feld `non_open: true`. https://ckan.open.nrw.de/dataset/dd2899b6-a02f-4d28-bed3-54322d315f98
-- Referenz: **Relief Web** (https://relief.basmeh.de/), Dienste und Formate dort ansehen.
+Stufe 2: `src/lod2.ts` und die Klasse `Gebaeude` im Server setzen in NRW die amtlichen LoD2-Gebäude ein. Geklärt:
+- Quelle: https://www.opengeodata.nrw.de/produkte/geobasis/3dg/lod2_gml/lod2_gml/ mit 35.022 Kacheln `LoD2_32_<Ost km>_<Nord km>_1_NW.gml` (CityGML 1.0, EPSG:25832, Höhen DHHN2016), zusammen 220 GB, Lizenz dl-de/zero-2-0. Der Browser darf direkt laden, fehlende Kacheln melden 404 aber ohne CORS-Freigabe.
+- Geometrie: je Dachfläche ein Prisma bis zum Boden, oben mit `trimByPlane` geschnitten, mit 0,015 mm Überlappung vereinigt. Teile eines Gebäudes haben denselben Bezugspunkt im Gelände, sonst bekämen durchgehende Dächer Stufen.
+- Geprüft mit `test/stadt.ts` an Hagen, Köln (Dom besser als aus OpenStreetMap) und Müngsten: alle Körper geschlossen. Die Rechenzeit verdoppelt sich etwa.
 
-Weg: Endpunkt neben `/api/dem`, je Gebäude ein geschlossener Körper, ohne LoD2 bleibt das heutige Dach.
+Offen: andere Bundesländer. Format und Aufbau sind bundesweit abgestimmt (AdV-Profil), Kachelnamen, UTM-Zone und Lizenz je Land sind **nicht geprüft**. `reader()` und `houseAreas()` sollten passen, `toUtm` kennt nur Zone 32. Weitere Referenz: Relief Web (https://relief.basmeh.de/).
 
 ### 2. Baumhöhenkarte von Meta: erledigt (28.12.2026)
 Endpunkt `/api/baeume` (Klasse `Baumhoehen`), Aufbau in `src/canopy.ts`: Maxima der Karte, aufgefüllt mit einem versetzten Zufallsraster wie in `wandbild/raster.py`. Lizenz CC BY 4.0, Quellenangabe in `CANOPY_CREDIT`, mittlerer Fehler rund 2,8 m. Ob die Karte in Städten schlechter ist, sagen die Herausgeber nicht. Offen: Nadelbäume als Kegel (`leaf_type`).
@@ -95,7 +95,7 @@ Nur aus Suchergebnissen, die Seiten selbst waren nicht erreichbar.
 | [Solarplot](https://solarplot.art/) | AWS Terrain Tiles | OpenStreetMap, Baumregister einzelner Städte | DXF, IFC, 3DM, OBJ für CAD |
 | [Relief Web](https://relief.basmeh.de/) | Landesvermessungen, swissALTI3D | LoD2-Gebäude, swissBUILDINGS3D | nicht geprüft |
 
-Layerland hat beim Gelände dieselbe Grundlage (Mapterhorn) und zusätzlich eigene Dateien und die Stereomessung. Der größte Rückstand sind genaue Dächer (LoD2).
+Layerland hat beim Gelände dieselbe Grundlage (Mapterhorn) und zusätzlich eigene Dateien und die Stereomessung. Genaue Dächer (LoD2) gibt es bisher nur in NRW.
 
 ## Entwickeln
 Node 22, Python 3.
