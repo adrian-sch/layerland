@@ -1,6 +1,6 @@
 # Übergabe Layerland
 
-Stand: 27.12.2026, Commit `fdf07f6` plus diese Datei. Repository: https://github.com/adrian-sch/layerland (öffentlich, Branch `main`).
+Stand: 28.12.2026, Code wie in Commit `fdf07f6`. Repository: https://github.com/adrian-sch/layerland (öffentlich, Branch `main`).
 Zuerst lesen: `README.md` (Aufbau, Konzept, Grenzen), `server/LIESMICH.md` (Betrieb), `PLAN-hoehenquellen.md` (offene Liste).
 
 ## Worum es geht
@@ -21,6 +21,8 @@ Zu klären, noch **nicht geprüft**:
 - NRW-Gebäudemodelle LoD2 (Dachformen): Downloadweg, Format (vermutlich CityGML), Kachelung, Lizenz.
 - NRW-Oberflächenmodell mit 1 m Raster (DOM1) und das nDOM50 (Höhe über Grund, laut Katalog 50 cm): Format und Lizenz. Der Open-Data-Katalog sagt „keine Zugriffsbeschränkungen“, hat aber auch ein Feld `non_open: true`. https://ckan.open.nrw.de/dataset/dd2899b6-a02f-4d28-bed3-54322d315f98
 - Ob die Overture-Gebäudekacheln Dachangaben mitliefern (Form, Höhe, Richtung). Das wäre eine Lösung über NRW hinaus, vermutlich lückenhaft.
+
+Referenz: **Relief Web** (https://relief.basmeh.de/) lädt laut Suchergebnis in Deutschland Höhendaten (DGM) und LoD2-Gebäude der Landesvermessungen, in der Schweiz swissALTI3D und swissBUILDINGS3D. Dort nachsehen, welche Dienste und Formate es nutzt. Die Seite selbst wurde noch nicht geöffnet.
 
 Vorschlag:
 1. LoD2 über den Server holen, umwandeln und zwischenspeichern, als neuer Endpunkt neben `/api/dem`.
@@ -54,6 +56,19 @@ Zur Einordnung: Eine 10-m-Krone ist bei 1:5.000 2 mm groß, bei 1:25.000 nur 0,4
 - Unsichere Stellen der Stereomessung auf der Karte zeigen (Dateien `.unsicher`).
 - Einzelbäume aus OpenStreetMap (`natural=tree`) für kleine Ausschnitte.
 - Ebenen auf vier Filamente gruppieren.
+
+## Vergleichbare Angebote
+Nur aus Suchergebnissen, die Seiten selbst waren nicht erreichbar.
+
+| Angebot | Höhendaten | Kartendaten | Ergebnis |
+|---|---|---|---|
+| [Weltstück](https://weltstueck.de/) | Mapterhorn | OpenStreetMap | fertiger Druck, PLA matt, Sockel 15 mm |
+| [TrailMark3D](https://www.trailmark3d.com/) | Mapterhorn | nicht geprüft | STL, 3MF; Pro 10 $ im Monat |
+| [TopoRoute3D](https://toporoute3d.com/) | Mapterhorn | nicht geprüft | 3MF ab 1,99 £, gerahmter Druck ab 75 £ |
+| [Solarplot](https://solarplot.art/) | AWS Terrain Tiles | OpenStreetMap, Baumregister einzelner Städte | DXF, IFC, 3DM, OBJ für CAD |
+| [Relief Web](https://relief.basmeh.de/) | Landesvermessungen, swissALTI3D | LoD2-Gebäude, swissBUILDINGS3D | nicht geprüft |
+
+Layerland hat beim Gelände dieselbe Grundlage (Mapterhorn) und zusätzlich eigene Dateien und die Stereomessung. Der größte Rückstand sind die flachen Dächer.
 
 ## Entwickeln
 Node 22, Python 3.
