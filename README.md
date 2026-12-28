@@ -6,6 +6,6 @@
 - `farbig`: je Kachel vier Farbteile
 - `Verbinder_75x.3mf`: dreimal drucken
 
-Skripte und Erkenntnisse: Branch `main`, Ordner `wandbild/`.
+Skripte und Erkenntnisse: Branch `main`, Ordner `nuerburgring-wallart/`.
 
 ![Vorschau](vorschau.jpg)
