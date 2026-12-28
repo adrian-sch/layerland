@@ -10,6 +10,7 @@ import { ROUGH_FROM, treeStyle } from './trees';
 import { hasPlinth, outerSize, plinthLift } from './plinth';
 import { localSources, mhInFrame, overlaps, type LocalSource, type MhSource } from './dem';
 import { stereoCheck, stereoKm, stereoState, type StereoState } from './stereo';
+import { fileStem } from './export';
 import type { Format, Request, Response } from './worker';
 import ModelWorker from './worker?worker&inline';
 
@@ -33,7 +34,7 @@ let view: 'map' | 'sources' | '3d' = 'map';
 let shown = ''; // Geometrie-Schlüssel des zuletzt berechneten Modells
 
 /** Alles, was die Geometrie bestimmt; Farben und Namen gehören nicht dazu und wirken sofort. */
-const geometryKey = (q: Params) => JSON.stringify({ ...q, baseColor: 0, monoColor: 0, plinthColor: 0, plinthTextColor: 0, titlePlace: 0, layers: Object.entries(q.layers).map(([k, l]) => [k, l.on, l.relief]), markers: q.markers.map((m) => ({ ...m, color: 0, name: 0 })), tours: q.tours.map((t) => [t.on, t.segments.length, t.segments[0]?.[0], t.segments.reduce((n, s) => n + s.length, 0)]) });
+const geometryKey = (q: Params) => JSON.stringify({ ...q, baseColor: 0, monoColor: 0, plinthColor: 0, plinthTextColor: 0, titlePlace: 0, plinthTitleOn: 0, plinthTitle: hasPlinth(q) && q.plinthTitleOn ? q.plinthTitle.trim() : 0, layers: Object.entries(q.layers).map(([k, l]) => [k, l.on, l.relief]), markers: q.markers.map((m) => ({ ...m, color: 0, name: 0 })), tours: q.tours.map((t) => [t.on, t.segments.length, t.segments[0]?.[0], t.segments.reduce((n, s) => n + s.length, 0)]) });
 
 const map = new MapView($('#map'), (c) => set(c));
 let preview: Preview | null = null;
@@ -76,7 +77,9 @@ function sync(structure: boolean) {
     arch: 'Rundbögen auf Pfeilern, klein genug für den Druck ohne Stützen. Niedrige Brücken bleiben geschlossen.',
   }[p.bridges];
   $('#fineHint').textContent = `Druckbar sind Wände ab ${de(2 * p.nozzle, 2)} mm und Linien ab ${de(1.1 * p.nozzle, 2)} mm. ${p.fine === 'thicken' ? 'Schmalere Teile werden verbreitert, winzige Restflächen entfallen.' : 'Schmalere Teile werden nach dem Berechnen gemeldet.'}`;
-  const single = layout(p).tiles.length === 1;
+  const single = layout(p).tiles.length === 1, title = p.plinthTitle.trim();
+  $('#titleHint').textContent = `Downloads heißen „${fileStem(title)}_…“.${title && hasPlinth(p) && p.plinthTitleOn ? ' Der Titel steht auch auf dem Sockel.' : ''}`;
+  $('#titleOnHint').textContent = title ? `„${title}“` : 'noch leer, das Feld steht ganz oben im Menü';
   $('#plinthOff').hidden = single; $('#plinthOpts').hidden = !single;
   $$('[data-plinth]').forEach((e) => { e.hidden = !e.dataset.plinth!.split(' ').includes(p.plinth); });
   $('#plinthSubRow').hidden = p.plinthSub !== 'text'; $('#plinthPlaceRow').hidden = p.plinthSub === 'none';
@@ -365,7 +368,7 @@ async function search() {
   if (!q) return;
   const jump = (lat: number, lon: number, name = '') => {
     box.hidden = true;
-    // Gefundener Ort wird Sockelname, solange dort nichts Eigenes steht
+    // Gefundener Ort wird Projekttitel, solange dort nichts Eigenes steht
     set({ lat, lon, ...((!p.plinthTitle || p.titlePlace) && name && { plinthTitle: name, titlePlace: { name, lat, lon } }) });
     toMap(); map.fit(); };
   const c = q.match(COORDS);

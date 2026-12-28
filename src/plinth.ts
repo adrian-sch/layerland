@@ -71,7 +71,7 @@ export function buildPlinth(wasm: ManifoldToplevel, p: Params, tile: Tile, font:
   } else body = keep(outline.extrude(H));
 
   // --- Zeilen setzen ---
-  const missing = new Set<string>(), title = p.plinthTitle.trim(), sub = subline(p);
+  const missing = new Set<string>(), title = p.plinthTitleOn ? p.plinthTitle.trim() : '', sub = subline(p);
   const dir = DIR[p.plinthSide], a = title ? setText(font, title, missing) : null, b = sub ? setText(font, sub, missing) : null;
   const usable = (rim ? M - CHAMFER : H) - 2 * PAD, SUB = 0.62;
   const edges: Edge[] = local.map((q, i) => {

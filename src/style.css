@@ -6,6 +6,7 @@ aside { display: flex; flex-direction: column; min-height: 0; border-right: 1px 
 header { padding: 14px 16px 12px; } .presets { display: flex; margin-top: 10px; } .presets button { flex: 1; }
 h1 { font-size: 18px; font-weight: 650; margin: 0; letter-spacing: -.01em; }
 form { position: relative; flex: 1; overflow-y: auto; min-height: 0; border-top: 1px solid var(--line); }
+#project { border-bottom: 1px solid var(--line); padding: 10px 16px; } #project .hint { margin: 4px 0 0; } #project input { flex: 1 1 auto; min-width: 0; } #project span { white-space: nowrap; }
 details { border-bottom: 1px solid var(--line); padding: 0 16px; }
 details[open] { padding-bottom: 14px; }
 summary { cursor: pointer; padding: 11px 0; font-weight: 600; }

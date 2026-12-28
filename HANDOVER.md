@@ -110,7 +110,7 @@ Node 22, Python 3.
 
     npm ci
     npm run dev
-    npm test                          # 61 Tests
+    npm test                          # 62 Tests
     npm run build
     cp dist/index.html server/layerland.html
     python server/test_server.py      # 15 Tests, braucht server/requirements.txt

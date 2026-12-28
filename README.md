@@ -49,6 +49,10 @@ In gemessenem Gelände (Auflösung bis 12 m) wird der vorhandene Turm gestreckt 
 - `stereo/` misst Höhen aus Sentinel-2-Bildern: drei Durchgänge, jeder auf dem Ergebnis des vorigen. `pruefen.py` vergleicht mit amtlichen Höhen. Die Ansicht „Höhenquellen“ färbt die Stellen einer Messung, an denen zwei unabhängige Durchgänge voneinander abweichen.
 - `hoehenmodell/` ist das ältere Einzelskript zur Base-Torres-Karte (nur Archiv, läuft so nicht mehr).
 
+## Projekttitel
+
+Das Feld ganz oben im Menü ist freiwillig. Der Titel steht im Dateinamen jedes Downloads („Unser Zuhause“ wird zu `unser-zuhause_A1.3mf`, ohne Titel `karte_A1.3mf`) und auf dem Sockel, falls es einen gibt. „Projekttitel aufschreiben“ im Sockelmenü lässt ihn dort weg. Die Ortssuche trägt den Ort ein, solange dort nichts Eigenes steht.
+
 ## Sockel und Beschriftung
 
 Nur bei einer einzelnen Karte (`src/plinth.ts`). „Breiter Rand“ ist ein Untersetzer mit Schrift obenauf, „bündig“ ein Sockel in Kartengröße mit Schrift an der Seitenwand. Titel, zweite Zeile (Koordinaten oder eigener Text), Seite, Schriftart, Größe, Tiefe und Farben sind einstellbar; die Schrift ist erhaben, eingraviert oder als ebene zweite Farbe eingelegt und wird bei Platzmangel verkleinert. Ein Titel aus der Ortssuche verschwindet, wenn der Ort nicht mehr im Ausschnitt liegt; selbst geschriebene Titel bleiben. In STL-Dateien wird die ebene Einlage zur Gravur.
