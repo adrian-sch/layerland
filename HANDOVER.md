@@ -170,3 +170,10 @@ Der Raspberry hat nur knapp 2 GB Speicher und betreibt auch Home Assistant und O
 - Vereinfachte Gleise enthalten Verbindungsstücke, die es in Wirklichkeit nicht gibt.
 - `hoehenmodell/` ist nur Archiv und läuft nicht mehr.
 - Das Repository hat noch keine Lizenz.
+
+## Zuschnitt: Insel, Oval, gezeichneter Umriss
+
+- `src/cut.ts`: `cutRings` liefert den Umriss in Modell-mm, `cutTiles` verteilt ihn auf die Kacheln (`Tile.rings`), `rebase` legt den tiefsten Punkt neu fest. `ModelBuilder` schneidet nur noch mit `tile.rings ?? [tile.poly]`.
+- Küste kommt immer aus Overture (`loadWaters`), unabhängig von Kartenquelle und Wasserebene. Reihenfolge: Meer, dann Seen, dann Flüsse, zuletzt Dämme bis 240 m Breite trennen (Sylt).
+- Reste unter 80 mm² gehen an die Nachbarkachel, die dadurch etwas über ihr Rastermaß hinausragen kann. Einzelne Inseln unter 25 mm² und Teile schmaler als 0,8 mm entfallen.
+- Getestet mit Madeira, Mainau, Sylt und Manhattan. Noch nicht gedruckt, Zeichnen mit dem Finger nicht auf einem echten Gerät probiert.

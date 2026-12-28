@@ -1,13 +1,14 @@
 import Module, { type ManifoldToplevel } from 'manifold-3d';
 import wasmUrl from 'manifold-3d/manifold.wasm?url&inline';
-import { Frame, layout } from './geo';
+import { Frame, layout, type Pt } from './geo';
 import { extract, loadOsm } from './osm';
 import { addLandmarks, creditOf, loadLandmarks } from './landmarks';
 import { applyLod2, LANDS, lod2Credit, loadLod2, lod2Tiles } from './lod2';
 import { buildDecks } from './bridges';
+import { cutOf, cutRings, cutTiles, findIsland, rebase } from './cut';
 import { placeMarks } from './markers';
 import { generalize, shouldGeneralize } from './generalize';
-import { loadOverture, loadPeaks, loadRaceways, RACE_CREDIT } from './overture';
+import { loadOverture, loadPeaks, loadWaters, loadRaceways, RACE_CREDIT } from './overture';
 import { addPeaks, repairField, stretchPeaks } from './peaks';
 import { treeStyle } from './trees';
 import { hasPlinth, outerSize } from './plinth';
@@ -26,13 +27,14 @@ import type { Params } from './params';
 
 export type Format = 'stl' | 'parts' | '3mf';
 export interface Local { origin: string; sources: LocalSource[]; /** Läuft das Tool über den Layerland-Server? */ server: boolean }
-export type Request = ({ type: 'preview'; p: Params } | { type: 'export'; p: Params; format: Format; tile: string | null }) & { local: Local };
-export interface PreviewTile { name: string; cx: number; cy: number; width: number; height: number; bodies: Body[] }
+export type Request = ({ type: 'preview'; p: Params } | { type: 'island'; p: Params } | { type: 'export'; p: Params; format: Format; tile: string | null }) & { local: Local };
+export interface PreviewTile { name: string; cx: number; cy: number; /** Mitte und Größe des Kastens zum Anklicken */ mx: number; my: number; width: number; height: number; bodies: Body[] }
 export type Response =
   | { type: 'progress'; text: string; fraction: number }
   | { type: 'preview-start'; n: number; minElev: number; maxElev: number; relief: number; notes: string[] }
   | { type: 'preview-tile'; tile: PreviewTile }
   | { type: 'done'; blob?: Blob; name?: string; notes?: string[] }
+  | { type: 'island'; rings: Pt[][] | null }
   | { type: 'error'; message: string };
 
 const post = (m: Response, transfer: Transferable[] = []) => (self as unknown as Worker).postMessage(m, transfer);
@@ -62,6 +64,14 @@ const decode = async (b: ArrayBuffer) => {
 
 async function prepare(p: Params, step: number, local: Local, treeCells?: number) {
   const w = await getWasm();
+  let water: Awaited<ReturnType<typeof loadWaters>> | null = null;
+  if (cutOf(p) === 'island') {
+    progress('Küstenlinie laden', 0);
+    const L = layout(p);
+    try { water = await loadWaters(new Frame(p).geoBounds(L.width * 1.02, L.height * 1.02), (f) => progress('Küstenlinie laden', f * 0.05)); }
+    catch (e) { console.warn('Küste', e); throw new Error('Die Küstenlinie ist gerade nicht erreichbar. Später noch einmal versuchen oder den Umriss selbst zeichnen.'); }
+    cutRings(w, p, water); // Fehlt die Insel, gleich melden statt erst nach dem Laden
+  }
   let dem: Refined = { notes: [], credits: [], fine: 0, measured: 0 };
   const field = await buildField(p, step, (s, f) => progress(s, f * 0.1), async (g, z) => { dem = await refine(p, g, z, { decode, local: local.sources, origin: local.origin }, (s, f) => progress(s, 0.1 + f * 0.1)); });
   const onLoad = (s: string, f: number) => progress(s, 0.2 + f * 0.25), notes: string[] = [...dem.notes];
@@ -110,6 +120,8 @@ async function prepare(p: Params, step: number, local: Local, treeCells?: number
       }
     } catch (e) { console.warn('Gipfel', e); notes.push('Gipfeldaten waren nicht erreichbar, das Gelände ist unverändert.'); }
   }
+  const cut = cutRings(w, p, water), tiles = cutTiles(w, p, cut);
+  if (cut && p.terrain) rebase(field, cut, (1000 / new Frame(p).n) * p.zMult);
   if (p.terrain) feat.decks = buildDecks(p, field, feat.spans ?? []);
   if (p.markers?.some((m) => m.on)) {
     const m = placeMarks(p, feat.areas.building); feat.marks = m.marks; if (m.building) feat.areas.building = m.building; notes.push(...m.notes);
@@ -128,7 +140,7 @@ async function prepare(p: Params, step: number, local: Local, treeCells?: number
     }
   }
   feat.notes.push(...notes);
-  return { field, feat, dem, builder: new ModelBuilder(w, p, field, feat, hasPlinth(p) ? await getFont(p.plinthFont) : undefined, treeCells, canopy) };
+  return { field, feat, dem, tiles, builder: new ModelBuilder(w, p, field, feat, hasPlinth(p) ? await getFont(p.plinthFont) : undefined, treeCells, canopy) };
 }
 
 /** Hinweis auf Teile, die für die Düse zu schmal sind */
@@ -141,12 +153,12 @@ export function fineNote(p: Params, b: ModelBuilder): string {
 
 async function preview(p: Params, local: Local) {
   const L = layout(p);
-  const { field, feat, builder } = await prepare(p, Math.max(p.resolution, Math.sqrt((L.width * L.height) / PREVIEW_CELLS)), local, Math.max(60_000, 1_200_000 / L.tiles.length));
+  const { field, feat, tiles, builder } = await prepare(p, Math.max(p.resolution, Math.sqrt((L.width * L.height) / PREVIEW_CELLS)), local, Math.max(60_000, 1_200_000 / L.tiles.length));
   post({ type: 'preview-start', n: new Frame(p).n, minElev: field.minElev, maxElev: field.maxElev, relief: field.max, notes: feat.notes });
-  L.tiles.forEach((t, i) => {
-    progress(`Kachel ${t.name} berechnen (${i + 1}/${L.tiles.length})`, 0.5 + (0.5 * i) / L.tiles.length);
+  tiles.forEach((t, i) => {
+    progress(`Kachel ${t.name} berechnen (${i + 1}/${tiles.length})`, 0.5 + (0.5 * i) / tiles.length);
     const bodies = builder.build(t, p.mono ? 'single' : 'color');
-    post({ type: 'preview-tile', tile: { name: t.name, cx: t.cx, cy: t.cy, ...(hasPlinth(p) ? { width: outerSize(p)[0], height: outerSize(p)[1] } : { width: t.bbox.x1 - t.bbox.x0, height: t.bbox.y1 - t.bbox.y0 }), bodies } },
+    post({ type: 'preview-tile', tile: { name: t.name, cx: t.cx, cy: t.cy, ...(hasPlinth(p) ? { mx: 0, my: 0, width: outerSize(p)[0], height: outerSize(p)[1] } : { mx: (t.bbox.x0 + t.bbox.x1) / 2, my: (t.bbox.y0 + t.bbox.y1) / 2, width: t.bbox.x1 - t.bbox.x0, height: t.bbox.y1 - t.bbox.y0 }), bodies } },
       bodies.flatMap((b) => [b.pos.buffer, b.tri.buffer] as Transferable[]));
   });
   const s = builder.plinthInfo, notes: string[] = [], fine = fineNote(p, builder);
@@ -165,8 +177,8 @@ async function preview(p: Params, local: Local) {
 const slug = (s: string) => s.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'teil';
 
 async function exportTiles(p: Params, format: Format, only: string | null, local: Local) {
-  const { builder, dem } = await prepare(p, p.resolution, local);
-  const tiles = layout(p).tiles.filter((t) => !only || t.name === only);
+  const { builder, dem, tiles: every } = await prepare(p, p.resolution, local);
+  const tiles = every.filter((t) => !only || t.name === only);
   const zip = new ZipWriter();
   let paired = false;
   for (const [i, t] of tiles.entries()) {
@@ -199,7 +211,10 @@ async function exportTiles(p: Params, format: Format, only: string | null, local
 
 self.onmessage = async ({ data }: MessageEvent<Request>) => {
   try {
-    if (data.type === 'preview') await preview(data.p, data.local); else await exportTiles(data.p, data.format, data.tile, data.local);
+    if (data.type === 'island') {
+      const w = await getWasm(), rings = await findIsland(w, data.p.lat, data.p.lon, loadWaters, (f) => progress('Insel suchen', f));
+      post({ type: 'island', rings }); post({ type: 'done' });
+    } else if (data.type === 'preview') await preview(data.p, data.local); else await exportTiles(data.p, data.format, data.tile, data.local);
   } catch (e) {
     console.error(e);
     const m = e instanceof Error ? e.message : String(e);

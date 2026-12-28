@@ -365,7 +365,7 @@ export class ModelBuilder {
     const bin: { delete(): void }[] = [];
     const keep = <T extends { delete(): void }>(o: T): T => { bin.push(o); return o; };
     try {
-      const outline = keep(new CrossSection([tile.poly.map(([x, y]): Pt => [x - tile.cx, y - tile.cy])]));
+      const outline = keep(new CrossSection((tile.rings ?? [tile.poly]).map((r) => r.map(([x, y]): Pt => [x - tile.cx, y - tile.cy]))));
       const F = new Frame(p), thin = 1.1 * p.nozzle, top = Math.max(field.max, ...(this.feat.decks ?? []).map((d) => Math.max(...d.z))) + p.base + 20 + p.treeSize + (this.canopy?.top ?? 0);
       const terrain = keep(this.terrainSolid(tile));
       const block = keep(outline.extrude(top));

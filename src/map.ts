@@ -1,6 +1,7 @@
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Frame, bboxOf, grow, latOf, layout, lonOf, mercX, mercY, stretch, type Pt, type Side } from './geo';
+import { Frame, bboxOf, grow, latOf, layout, lonOf, mercX, mercY, simplify, stretch, type Pt, type Side } from './geo';
+import { cutOf, ovalRing } from './cut';
 import { symbolRings, type Marker } from './markers';
 import type { Params } from './params';
 import { coverageTile, FINE, mhSources, type LocalSource } from './dem';
@@ -51,6 +52,10 @@ export class MapView {
   readonly map: L.Map;
   private frame = L.featureGroup();
   private tours = L.featureGroup();
+  /** Umriss des Zuschnitts */
+  private cut = L.featureGroup();
+  /** gefundene Insel, nur zur Ansicht */
+  private island: Pt[][] = [];
   private center: L.Marker;
   private corner: L.Marker;
   private turn: L.Marker;
@@ -75,7 +80,7 @@ export class MapView {
     L.control.scale({ imperial: false, position: 'bottomright' }).addTo(this.map);
     // Muss vor den Gruppen dran sein: Die erste Linie meldet Leaflets Zeichenebene an, und die Gruppen brauchen sie beim Laden.
     this.stem.addTo(this.map);
-    this.tours.addTo(this.map); this.frame.addTo(this.map);
+    this.tours.addTo(this.map); this.frame.addTo(this.map); this.cut.addTo(this.map);
     this.center = L.marker([0, 0], { draggable: true, icon: icon('move', 'Ausschnitt verschieben'), zIndexOffset: 1000, alt: 'Ausschnitt verschieben' }).addTo(this.map);
     this.corner = L.marker([0, 0], { draggable: true, icon: icon('size', 'Größe ändern'), zIndexOffset: 1000, alt: 'Größe des Ausschnitts ändern' }).addTo(this.map);
     this.center.on('drag', () => { const c = this.center.getLatLng(); this.onChange({ lat: c.lat, lon: c.lng }); });
@@ -148,6 +153,43 @@ export class MapView {
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') end(); };
     this.picking = end; box.classList.add('picking'); for (const t of ['mousedown', 'pointerdown', 'touchstart'] as const) box.addEventListener(t, hold, true); box.addEventListener('click', click, true); addEventListener('keydown', key);
   }
+  stopDrawing() { this.picking?.(); }
+  showIsland(rings: Pt[][]) { this.island = rings; this.update(this.p); }
+  /**
+   * Umriss zeichnen: mit gedrückter Taste (oder dem Finger) umfahren oder Ecken einzeln anklicken.
+   * Doppelklick, Eingabetaste oder ein Klick auf den Anfang schließt, Esc bricht ab.
+   */
+  draw(done: (ring?: [number, number][]) => void) {
+    this.picking?.();
+    const box = this.map.getContainer(), pts: L.LatLng[] = [], line = L.polyline([], { color: ACCENT, weight: 3, interactive: false }).addTo(this.map), start = L.circleMarker([0, 0], { radius: 6, color: '#fff', weight: 2, fillColor: ACCENT, fillOpacity: 1, interactive: false });
+    let held = false, dragged = false, from = L.point(0, 0), last = L.point(0, 0), lastDown = 0;
+    const px = (e: MouseEvent) => this.map.mouseEventToContainerPoint(e), control = (e: Event) => !!(e.target as Element).closest('.leaflet-control');
+    const zoom = this.map.doubleClickZoom.enabled(); this.map.doubleClickZoom.disable(); this.map.dragging.disable();
+    const touch = box.style.touchAction; box.style.touchAction = 'none';
+    const on = { pointerdown: (e: PointerEvent) => {
+      if (control(e) || e.button) return; e.stopPropagation(); e.preventDefault(); held = true; dragged = false; from = last = px(e);
+      if (pts.length > 2 && (px(e).distanceTo(this.map.latLngToContainerPoint(pts[0])) < 12 || e.timeStamp - lastDown < 350)) return end(true);
+      lastDown = e.timeStamp; pts.push(this.map.containerPointToLatLng(from)); if (pts.length === 1) start.setLatLng(pts[0]).addTo(this.map); line.setLatLngs(pts);
+    }, pointermove: (e: PointerEvent) => {
+      if (control(e)) return; const q = px(e);
+      if (!held) { if (pts.length) line.setLatLngs([...pts, this.map.containerPointToLatLng(q)]); return; }
+      e.stopPropagation(); if (!dragged && q.distanceTo(from) < 6) return; dragged = true;
+      if (q.distanceTo(last) >= 3) { last = q; pts.push(this.map.containerPointToLatLng(q)); line.setLatLngs(pts); }
+    }, pointerup: (e: PointerEvent) => { if (!held) return; e.stopPropagation(); held = false; if (dragged && pts.length > 12) end(true); } };
+    const swallow = (e: Event) => { if (!control(e)) { e.stopPropagation(); e.preventDefault(); } };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') end(false); else if (e.key === 'Enter' && pts.length > 2) { e.preventDefault(); end(true); } };
+    const end = (ok: boolean) => {
+      this.picking = null; box.classList.remove('picking'); box.style.touchAction = touch; line.remove(); start.remove(); if (zoom) this.map.doubleClickZoom.enable(); this.map.dragging.enable();
+      for (const [t, f] of Object.entries(on)) removeEventListener.call(t === 'pointerdown' ? box : window, t, f as EventListener, true);
+      removeEventListener('keydown', key, true); setTimeout(() => { for (const t of ['mousedown', 'click', 'dblclick', 'touchstart']) box.removeEventListener(t, swallow, true); }, 400);
+      const flat = pts.map((q): Pt => [q.lng, q.lat]), tol = flat.length > 2 ? (this.map.containerPointToLatLng([1.5, 0]).lng - this.map.containerPointToLatLng([0, 0]).lng) : 0, ring = simplify([...flat, ...flat.slice(0, 1)], tol).slice(0, -1);
+      done(ok && ring.length > 2 ? ring.map(([x, y]) => [+x.toFixed(6), +y.toFixed(6)]) : undefined);
+    };
+    this.picking = () => end(false); box.classList.add('picking');
+    for (const [t, f] of Object.entries(on)) addEventListener.call(t === 'pointerdown' ? box : window, t, f as EventListener, true);
+    for (const t of ['mousedown', 'click', 'dblclick', 'touchstart']) box.addEventListener(t, swallow, true);
+    addEventListener('keydown', key, true);
+  }
   private drawMarks(p: Params) {
     while (this.marks.length > p.markers.length) this.marks.pop()!.m.remove();
     p.markers.forEach((k, i) => {
@@ -191,9 +233,11 @@ export class MapView {
   update(p: Params) {
     this.p = p;
     const F = new Frame(p), lay = layout(p), ll = ([x, y]: Pt): [number, number] => { const [lon, lat] = F.toLonLat(x, y); return [lat, lon]; };
-    this.frame.clearLayers();
+    const cut = cutOf(p); this.frame.clearLayers(); this.cut.clearLayers();
+    const shape = cut === 'oval' ? [ovalRing(lay.width / 2, lay.height / 2, 120).map(ll)] : (cut === 'free' ? [p.cutRing as Pt[]] : cut === 'island' ? this.island : []).map((r) => r.map(([x, y]): [number, number] => [y, x]));
+    if (shape.length) L.polygon(shape, { color: ACCENT, weight: 3, fillColor: ACCENT, fillOpacity: 0.16, interactive: false }).addTo(this.cut);
     for (const t of lay.tiles) {
-      const g = L.polygon(t.poly.map(ll), { color: ACCENT, weight: 2, fillColor: ACCENT, fillOpacity: 0.08, className: 'frame' }).addTo(this.frame);
+      const g = L.polygon(t.poly.map(ll), { color: ACCENT, weight: 2, fillColor: ACCENT, fillOpacity: cut === 'none' ? 0.08 : 0.02, ...(cut !== 'none' && { dashArray: '5 5', opacity: 0.6 }), className: 'frame' }).addTo(this.frame);
       if (lay.tiles.length > 1) g.bindTooltip(t.name, { permanent: lay.tiles.length <= 30, direction: 'center', className: 'tile-label' });
     }
     this.center.setLatLng([p.lat, p.lon]);

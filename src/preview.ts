@@ -64,7 +64,7 @@ export class Preview {
       this.group.add(m);
     }
     const box = new THREE.Mesh(new THREE.BoxGeometry(t.width, t.height, top), new THREE.MeshBasicMaterial({ visible: false }));
-    box.position.set(t.cx, t.cy, top / 2); box.name = t.name;
+    box.position.set(t.mx, t.my, top / 2); box.name = t.name;
     this.hits.push(box); this.group.add(box); this.draw();
   }
   private material(id: string, color: string) {
