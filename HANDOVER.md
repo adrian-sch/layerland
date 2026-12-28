@@ -177,3 +177,4 @@ Der Raspberry hat nur knapp 2 GB Speicher und betreibt auch Home Assistant und O
 - Küste kommt immer aus Overture (`loadWaters`), unabhängig von Kartenquelle und Wasserebene. Reihenfolge: Meer, dann Seen, dann Flüsse, zuletzt Dämme bis 240 m Breite trennen (Sylt).
 - Reste unter 80 mm² gehen an die Nachbarkachel, die dadurch etwas über ihr Rastermaß hinausragen kann. Einzelne Inseln unter 25 mm² und Teile schmaler als 0,8 mm entfallen.
 - Getestet mit Madeira, Mainau, Sylt und Manhattan. Noch nicht gedruckt, Zeichnen mit dem Finger nicht auf einem echten Gerät probiert.
+- `server/daten/Madeira_5m.tif`: amtliches 5-m-Modell der ganzen Insel, auf Wunsch des Besitzers im Repository. Quelle: dados.gov.pt, eine Lizenz ist dort nicht angegeben, vor Verkauf von Drucken bei der DROTe nachfragen. Rund 12.700 Fehlwerte (bis -999 m) sind entfernt. „Felsgipfel ergänzen“ dort ausschalten.
