@@ -119,3 +119,10 @@ export const LAYERS: LayerDef[] = [
   { id: 'farm', name: 'Äcker & Weinbau', color: '#d3bd6e', relief: 0, ...areas(tagArea('landuse', 'farmland|vineyard|orchard')) },
 ];
 export const LAYER = Object.fromEntries(LAYERS.map((l) => [l.id, l]));
+
+/** Gliederung der Liste im Menü. Unabhängig von der Reihenfolge oben, die über den Vorrang entscheidet. */
+export const GROUPS: { name: string; ids: string[] }[] = [
+  { name: 'Gebäude und Verkehr', ids: ['building', 'road', 'rail', 'tram'] },
+  { name: 'Wasser und Landschaft', ids: ['water', 'forest', 'green', 'farm', 'sand', 'rock', 'glacier'] },
+  { name: 'Sonstiges', ids: ['parking', 'pier', 'runway', 'lift', 'raceway'] },
+];

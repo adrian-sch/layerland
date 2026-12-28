@@ -3,7 +3,7 @@ import { Preview } from './preview';
 import { Frame, layout, bboxOf } from './geo';
 import { parseTour, TOUR_FILE } from './gpx';
 import demoGpx from '../beispiele/mirador-base-torres.gpx?raw';
-import { LAYERS } from './layers';
+import { GROUPS, LAYER, LAYERS } from './layers';
 import { cityPreset, mountainPreset, overviewPreset, PLINTH, type Params, type Shape } from './params';
 import { ROUGH_FROM, treeStyle } from './trees';
 import { hasPlinth, outerSize, plinthLift } from './plinth';
@@ -21,6 +21,7 @@ function restore(): Params {
   const d = cityPreset();
   try {
     const s = JSON.parse(localStorage.getItem(STORE) ?? localStorage.getItem('kartenfliesen') ?? 'null') as Partial<Params> | null;
+    if (s && typeof s.bridges === 'boolean') s.bridges = s.bridges ? 'wall' : 'flat'; // Stand vor der Auswahl des Unterbaus
     if (s) return { ...d, ...s, layers: Object.fromEntries(LAYERS.map((l) => [l.id, { ...d.layers[l.id], ...s.layers?.[l.id] }])) };
   } catch { /* unlesbarer Speicher: mit Vorlage starten */ }
   return d;
@@ -60,6 +61,14 @@ function sync(structure: boolean) {
   $('#lod2Row').hidden = $('#markRow').hidden = $('#roofRow').hidden = $('#roofHint').hidden = !p.layers.building.on;
   $<HTMLInputElement>('#lod2Row input').disabled = p.roofs === 'flat';
   $('#roofHint').textContent = p.roofs === 'data' ? 'Dachformen, soweit sie in den Kartendaten stehen, sonst flach.' : p.roofs === 'guess' ? 'Kleine, rechteckige Häuser ohne Dachangabe bekommen ein angenommenes Satteldach.' : 'Alle Gebäude bekommen ein ebenes Dach.';
+  $('#bridgeRow').hidden = $('#bridgeHint').hidden = !p.terrain;
+  $('#bridgeHint').textContent = {
+    flat: 'Straßen und Gleise laufen durch das Tal statt darüber.',
+    wall: 'Geschlossen bis zum Boden und so schmal wie die Fahrbahn. Lässt am meisten vom Tal frei.',
+    wide: 'Geschlossen bis zum Boden, mit einem Absatz neben der Fahrbahn. Steht stabiler.',
+    dam: 'Schräge Seiten wie bei einem Bahndamm. Steht am stabilsten, braucht im Tal aber Platz.',
+    arch: 'Rundbögen auf Pfeilern, klein genug für den Druck ohne Stützen. Niedrige Brücken bleiben geschlossen.',
+  }[p.bridges];
   $('#fineHint').textContent = `Druckbar sind Wände ab ${de(2 * p.nozzle, 2)} mm und Linien ab ${de(1.1 * p.nozzle, 2)} mm. ${p.fine === 'thicken' ? 'Schmalere Teile werden verbreitert, winzige Restflächen entfallen.' : 'Schmalere Teile werden nach dem Berechnen gemeldet.'}`;
   const single = layout(p).tiles.length === 1;
   $('#plinthOff').hidden = single; $('#plinthOpts').hidden = !single;
@@ -95,7 +104,8 @@ const make = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTML
 function drawLayers() {
   const swatch = (name: string, color: string, on: (c: string) => void) => make('input', { type: 'color', value: color, title: `Farbe: ${name}`, ariaLabel: `Farbe: ${name}`, oninput: (e) => on((e.target as HTMLInputElement).value) });
   const base = make('div', { className: 'layer' }, make('span'), swatch('Gelände', p.baseColor, (c) => { set({ baseColor: c }); preview?.setColor('base', c); }), make('span', { className: 'name', textContent: 'Gelände' }));
-  $('#layers').replaceChildren(base, ...LAYERS.map((l) => {
+  $('#layers').replaceChildren(base, ...GROUPS.flatMap(({ name, ids }) => [make('h3', { textContent: name }), ...ids.map((i) => {
+    const l = LAYER[i];
     const s = p.layers[l.id], change = (c: object) => set({ layers: { ...p.layers, [l.id]: { ...p.layers[l.id], ...c } } });
     const row = make('div', { className: 'layer' + (s.on ? '' : ' off') });
     const id = `on-${l.id}`;
@@ -106,7 +116,7 @@ function drawLayers() {
     );
     if (l.id !== 'building') row.append(make('span', { className: 'n' }, make('input', { type: 'number', min: '-3', max: '5', step: 'any', value: String(s.relief), ariaLabel: `Höhe ${l.name} in mm`, onchange: (e) => { const v = (e.target as HTMLInputElement); if (v.value && v.checkValidity()) change({ relief: v.valueAsNumber }); else v.value = String(p.layers[l.id].relief); } }), make('i', { textContent: 'mm' })));
     return row;
-  }));
+  })]));
 }
 
 function drawTours() {

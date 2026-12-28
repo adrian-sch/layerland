@@ -11,7 +11,7 @@ RUN pip install --no-cache-dir --only-binary=:all: -r server/requirements.txt -r
 RUN apt-get update && apt-get install -y --no-install-recommends libexpat1 && rm -rf /var/lib/apt/lists/* \
   && python -c "import cv2, numba, scipy, skimage, pyproj, rasterio"
 
-COPY server/server.py server/layerland.html server/
+COPY server/server.py server/hessen_lod2.json server/layerland.html server/
 COPY stereo/*.py stereo/
 
 USER 1000:1000

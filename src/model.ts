@@ -1,4 +1,5 @@
 import type { CrossSection, Manifold, ManifoldToplevel } from 'manifold-3d';
+import { archOpenings, spandrel, type Deck, type Opening } from './bridges';
 import { LAYERS } from './layers';
 import { Frame, bboxOf, overlaps, simplify, type Pt, type Tile } from './geo';
 import type { Area, Features, Line } from './osm';
@@ -68,6 +69,8 @@ export function touchingEdges(pos: Float32Array, tri: Uint32Array): [number, num
 export class ModelBuilder {
   private tours: { id: string; name: string; color: string; lines: Line[] }[];
   treeCount = 0;
+  /** Bogenöffnungen aller Brücken, einmal für alle Kacheln bestimmt */
+  private arches: Opening[] | null = null;
   /** Gebäude, die ein echtes oder angenommenes Dach bekommen haben */
   roofed = new Set<Area>();
   /** Gebäude, die in einer berechneten Kachel stehen (geladen werden immer mehr) */
@@ -234,6 +237,85 @@ export class ModelBuilder {
     return { cuts, parts };
   }
 
+  /**
+   * Brücken einer Kachel. `over` = fertiger Körper, `full` = derselbe ohne Bogenöffnungen, `tops` = Farbschicht der Fahrbahn je Ebene,
+   * `foot` = Fläche, die für andere Ebenen gesperrt ist, `holes` = Fläche unter den Bögen.
+   */
+  private bridgeBodies(tile: Tile, mode: Mode, outline: CrossSection, terrain: Manifold, buildings: Manifold | null, keep: <T extends { delete(): void }>(o: T) => T) {
+    const { Manifold, CrossSection } = this.wasm, { p, field } = this, reach = (d: Deck) => d.width + 2 * ((d.ledge ?? 0) + (d.slope ?? 0) * (Math.max(...d.z) + p.base));
+    const all = (this.feat.decks ?? []).filter((d) => p.layers[d.layer]?.on && overlaps(d.bbox, tile.bbox, reach(d))); if (!all.length) return null;
+    /** Kette konvexer Stücke; `at` liefert zu einer Fahrbahnhöhe die Scheiben [Radius, Höhe] */
+    const hulls = (d: Deck, at: (z: number) => [number, number][]) => {
+      const list: Manifold[] = [];
+      for (let i = 1; i < d.pts.length; i++) {
+        if (!overlaps(bboxOf([d.pts[i - 1], d.pts[i]]), tile.bbox, reach(d))) continue;
+        const c: [number, number, number][] = [];
+        for (const k of [i - 1, i]) for (const [r, z] of at(d.z[k])) for (let a = 0; a < 12; a++) c.push([d.pts[k][0] - tile.cx + r * Math.cos((a * Math.PI) / 6), d.pts[k][1] - tile.cy + r * Math.sin((a * Math.PI) / 6), z]);
+        list.push(keep(Manifold.hull(c)));
+      }
+      return list;
+    };
+    // Sockel und Damm ragen am Brückenende etwas über die Strecke am Boden: Fahrbahn bis dahin weiterführen, sonst klafft dort eine Lücke
+    const deep = p.colorDepth + 0.1 - Math.min(0, ...LAYERS.map((l) => (p.layers[l.id]?.on ? p.layers[l.id].relief : 0)));
+    const longer = (d: Deck): Deck => {
+      if (!d.ledge && !d.slope) return d;
+      const pts = [...d.pts], z = [...d.z], more = d.width / 2 + (d.ledge ?? 0) + deep * (d.slope ?? 0) + 0.3;
+      for (let side = 0; side < 2; side++) {
+        const n = pts.length, [a, b] = [pts[n - 2], pts[n - 1]], len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, q: Pt = [b[0] + ((b[0] - a[0]) / len) * more, b[1] + ((b[1] - a[1]) / len) * more], h = heightAt(field, q[0], q[1]);
+        if (Math.abs(h - z[n - 1]) < 1) { pts.push(q); z.push(h); } // nur am Widerlager, nicht an Stößen über dem Tal
+        pts.reverse(); z.reverse();
+      }
+      return { ...d, pts, z, bbox: bboxOf(pts) };
+    };
+    const block = keep(outline.extrude(2000)), clip = (list: Manifold[]) => { const m = keep(keep(Manifold.union(list)).intersect(block)); return buildings ? keep(m.subtract(buildings)) : m; };
+    const tops = new Map<string, Manifold>(), roads: Manifold[] = [], under: Manifold[] = [], slabs: Manifold[] = [], T = spandrel(p) - 0.1;
+    for (const l of LAYERS) {
+      const mine = all.filter((d) => d.layer === l.id), relief = p.layers[l.id]?.relief ?? 0; if (!mine.length) continue;
+      const top = (z: number) => Math.max(EPS_FLOOR + 0.2, p.base + z + relief), r = (d: Deck) => d.width / 2 + TOUCH;
+      const list = mine.flatMap((d) => hulls(longer(d), (z) => [[r(d), EPS_FLOOR], [r(d), top(z)]])); if (!list.length) continue;
+      const road = clip(list); roads.push(road);
+      if (mode === 'color') { let cap = keep(road.subtract(keep(road.translate(0, 0, -p.colorDepth)))); for (const t of tops.values()) cap = keep(cap.subtract(t)); tops.set(l.id, cap); }
+      for (const d of mine) {
+        if (d.ledge || d.slope) under.push(...hulls(d, (z) => { const h = Math.max(EPS_FLOOR + 0.2, p.base + z + Math.min(0, relief)), w = r(d) + (d.ledge ?? 0); return [[w, h], [w + (d.slope ?? 0) * (h - EPS_FLOOR), EPS_FLOOR]]; }));
+        if (p.bridges === 'arch') slabs.push(...hulls(d, (z) => [[r(d), Math.max(EPS_FLOOR, top(z) - Math.max(0, relief) - T)], [r(d), top(z)]]));
+      }
+    }
+    if (!roads.length) return null;
+    const full = keep(Manifold.union(under.length ? [...roads, clip(under)] : roads));
+    let foot = keep(this.shape(tile, [], all.flatMap((d) => [longer(d), ...(d.ledge ? [{ ...d, width: d.width + 2 * d.ledge }] : [])].map((e) => ({ pts: e.pts, width: e.width + 2 * TOUCH, bbox: e.bbox }))), keep)?.intersect(outline) ?? keep(new CrossSection([]))), over = full, holes: CrossSection | null = null;
+    if (all.some((d) => d.slope)) {
+      // Alles, was der Damm überdeckt, samt dem Streifen, in den Farbschichten und Vertiefungen hineinreichen
+      foot = keep(keep(foot.add(keep(keep(keep(full.subtract(keep(terrain.translate(0, 0, -deep)))).project()).offset(0.02, 'Miter')))).simplify(0.005));
+    }
+    const arches = p.bridges === 'arch' ? (this.arches ??= archOpenings(p, field, this.feat.decks ?? [])).filter((a) => overlaps(bboxOf([[a.x, a.y]]), tile.bbox, 2 * (a.span + a.left + a.right))) : [];
+    if (arches.length) {
+      const cuts: Manifold[] = [], plan: Pt[][] = [];
+      for (const { x, y, dir, span, crown, left, right } of arches) {
+        const r = span / 2, c = p.base + crown, ring: Pt[] = [[-r, -60], [r, -60]]; for (let k = 0; k <= 20; k++) ring.push([r * Math.cos((k * Math.PI) / 20), c - r + r * Math.sin((k * Math.PI) / 20)]);
+        const turn = (Math.atan2(dir[1], dir[0]) * 180) / Math.PI;
+        cuts.push(keep(keep(keep(keep(keep(keep(new CrossSection([ring])).extrude(left + right)).rotate(90, 0, 0)).translate(0, left, 0)).rotate(0, 0, turn)).translate(x - tile.cx, y - tile.cy, 0)));
+        const q = r - 0.03; plan.push(([[-q, -right], [q, -right], [q, left], [-q, left]] as Pt[]).map(([u, v]) => [x - tile.cx + u * dir[0] - v * dir[1], y - tile.cy + u * dir[1] + v * dir[0]]));
+      }
+      // Die Fahrbahn bleibt überall stehen, auch wo eine tiefere Brücke durch einen Bogen führt
+      over = keep(keep(full.subtract(keep(Manifold.union(cuts)))).add(clip(slabs)));
+      holes = keep(keep(CrossSection.nonZero(plan)).intersect(outline)); foot = keep(foot.subtract(holes));
+    }
+    return { over, full, tops, foot, holes };
+  }
+
+  /** Unter Bögen: der Streifen, in dem die Strecke der Brücke selbst noch einmal durchs Tal liefe. Querende Strecken derselben Ebene bleiben. */
+  private doubled(tile: Tile, id: string, lines: Line[], holes: CrossSection, keep: <T extends { delete(): void }>(o: T) => T): CrossSection | null {
+    const decks = (this.feat.decks ?? []).filter((d) => d.layer === id && overlaps(d.bbox, tile.bbox, d.width)); if (!decks.length) return null;
+    const strip = this.shape(tile, [], decks.map((d) => ({ pts: d.pts, width: d.width + 1, bbox: d.bbox })), keep); if (!strip) return null;
+    const along = (a: Pt, b: Pt, box: ReturnType<typeof bboxOf>) => decks.some((d) => overlaps(d.bbox, box, d.width) && d.pts.some((q, i) => {
+      if (!i) return false; const o = d.pts[i - 1], u = [q[0] - o[0], q[1] - o[1]], v = [b[0] - a[0], b[1] - a[1]];
+      return overlaps(bboxOf([o, q]), box, d.width) && Math.abs(u[0] * v[0] + u[1] * v[1]) > 0.85 * Math.hypot(u[0], u[1]) * Math.hypot(v[0], v[1]);
+    }));
+    const cross = lines.flatMap((l) => (decks.some((d) => overlaps(d.bbox, l.bbox, d.width)) ? l.pts.slice(1).flatMap((b, i) => { const a = l.pts[i], bbox = bboxOf([a, b]); return along(a, b, bbox) ? [] : [{ ...l, pts: [a, b], bbox }]; }) : []));
+    const s = keep(strip.intersect(holes)), c = cross.length ? this.shape(tile, [], cross, keep) : null;
+    return c ? keep(s.subtract(c)) : s;
+  }
+
   /** Fehlende Breite eines Gebäudes in mm bis zur druckbaren Wand aus zwei Bahnen; 0 = breit genug oder von gleich hohen Nachbarn gestützt */
   private missing(tile: Tile, b: Area, raw: CrossSection, all: Area[], keep: <T extends { delete(): void }>(o: T) => T): number {
     const min = 2 * this.p.nozzle, width = Math.max(...(raw.toPolygons() as Pt[][]).map((r) => 2 * minBox(r).b));
@@ -297,30 +379,10 @@ export class ModelBuilder {
         if (solids.length) { buildings = keep(Manifold.union(solids)); claim(keep(CrossSection.union(feet))); }
       }
 
-      // Brücken: massive Wand unter der Fahrbahn, obenauf die Farbe ihrer Ebene
-      const tops = new Map<string, Manifold>(), decks = (this.feat.decks ?? []).filter((d) => overlaps(d.bbox, tile.bbox, d.width));
-      let bridges: Manifold | null = null, decked: CrossSection | null = null;
-      for (const l of LAYERS) {
-        const mine = decks.filter((d) => d.layer === l.id); if (!mine.length || !p.layers[l.id]?.on) continue;
-        const relief = p.layers[l.id].relief, solids: Manifold[] = [];
-        for (const d of mine) for (let i = 1; i < d.pts.length; i++) {
-          if (!overlaps(bboxOf([d.pts[i - 1], d.pts[i]]), tile.bbox, d.width)) continue;
-          const c: [number, number, number][] = [], r = d.width / 2 + TOUCH;
-          for (const k of [i - 1, i]) for (let a = 0; a < 12; a++) for (const z of [EPS_FLOOR, Math.max(EPS_FLOOR + 0.2, p.base + d.z[k] + relief)]) c.push([d.pts[k][0] - tile.cx + r * Math.cos((a * Math.PI) / 6), d.pts[k][1] - tile.cy + r * Math.sin((a * Math.PI) / 6), z]);
-          solids.push(keep(Manifold.hull(c)));
-        }
-        if (!solids.length) continue;
-        let wall = keep(keep(Manifold.union(solids)).intersect(keep(outline.extrude(2000))));
-        if (buildings) wall = keep(wall.subtract(buildings));
-        let cap: Manifold | null = mode === 'color' ? keep(wall.subtract(keep(wall.translate(0, 0, -p.colorDepth)))) : null;
-        for (const t of tops.values()) { wall = keep(wall.subtract(t)); if (cap) cap = keep(cap.subtract(t)); }
-        if (cap) tops.set(l.id, cap);
-        bridges = bridges ? keep(bridges.add(wall)) : wall;
-        const foot = this.shape(tile, [], mine.map((d) => ({ pts: d.pts, width: d.width + 2 * TOUCH, bbox: d.bbox })), keep);
-        if (foot) { const s = keep(foot.intersect(outline)); decked = decked ? keep(decked.add(s)) : s; }
-      }
-      const surface = bridges ? keep(terrain.add(bridges)) : terrain; // worauf eigene Strecken liegen
-      if (bridges) { ground = keep(ground.add(bridges)); if (tops.size) ground = keep(ground.subtract(keep(Manifold.union([...tops.values()])))); }
+      const b3 = this.bridgeBodies(tile, mode, outline, terrain, buildings, keep), tops = b3?.tops ?? new Map<string, Manifold>();
+      let over = b3?.over ?? null, decked = b3?.foot ?? null; // Brücken kommen erst am Ende zum Gelände, damit unter Bögen Platz für Fluss und Straße bleibt
+      const surface = b3 ? keep(terrain.add(b3.full)) : terrain; // worauf eigene Strecken liegen
+      if (over && tops.size) { const all = keep(Manifold.union([...tops.values()])); ground = keep(ground.subtract(all)); over = keep(over.subtract(all)); }
 
       // Einfarbig mit Einlegeteil: Touren werden am Ende aus dem fertigen Modell geschnitten
       const separate = mode === 'single' && p.mono;
@@ -346,13 +408,16 @@ export class ModelBuilder {
         const raw = this.shape(tile, l.areas, l.lines, keep);
         if (!raw) continue;
         const clipped = keep(raw.intersect(outline));
-        const free = taken ? keep(clipped.subtract(taken)) : clipped;
+        let free = taken ? keep(clipped.subtract(taken)) : clipped;
+        if (!own && b3?.holes && (wooded || l.relief > 1)) free = keep(free.subtract(b3.holes)); // zu hoch für den Platz unter dem Bogen
+        const double = !own && b3?.holes ? this.doubled(tile, l.id, l.lines, b3.holes, keep) : null; if (double) free = keep(free.subtract(double));
         const least = p.fine === 'thicken' ? Math.max(MIN_FEATURE, p.nozzle / 2) : MIN_FEATURE;
         const open = keep(keep(keep(free.offset(-least, 'Miter')).offset(least - MIN_FEATURE * 0.02, 'Miter')).simplify(0.01));
         // Vereinfachen kann Ecken aufeinanderlegen; ein minimaler Einzug trennt solche Punktberührungen wieder.
         const s = keep(open.offset(-0.005, 'Miter'));
-        const room = wooded ? (taken ? keep(raw.subtract(taken)) : raw) : null;
-        claim(clipped);
+        let room = wooded ? (taken ? keep(raw.subtract(taken)) : raw) : null;
+        if (room && b3?.holes) room = keep(room.subtract(b3.holes));
+        claim(double ? keep(clipped.subtract(double)) : clipped);
         if (s.isEmpty()) continue;
         const relief = Math.max(l.relief, EPS_FLOOR - p.base), depth = Math.min(p.colorDepth, p.base + relief - EPS_FLOOR * 0.75);
         const prism = keep(s.extrude(top));
@@ -363,16 +428,18 @@ export class ModelBuilder {
           ground = keep(ground.subtract(keep(prism.subtract(keep(terrain.translate(0, 0, relief - depth))))));
           raise.push(keep(prism.intersect(trees)));
         } else if (mode === 'single') {
-          if (relief > 0) raise.push(keep(prism.intersect(upper)));
-          else ground = keep(ground.subtract(keep(prism.subtract(upper))));
+          if (relief > 0) { const m = keep(prism.intersect(upper)); raise.push(own && b3?.holes ? keep(m.subtract(keep(land.translate(0, 0, -0.5)))) : m); } // Bögen nicht zustellen
+          else { const cut = keep(prism.subtract(upper)); ground = keep(ground.subtract(cut)); if (own && over) over = keep(over.subtract(cut)); }
         } else {
           const pocket = keep(prism.subtract(keep(land.translate(0, 0, relief - depth))));
           ground = keep(ground.subtract(pocket));
+          if (own && over) over = keep(over.subtract(pocket));
           if (own) for (const [id, t] of tops) tops.set(id, keep(t.subtract(prism)));
           const m = keep(pocket.intersect(trees ?? upper)), t = tops.get(l.id);
           bodies.push({ id: l.id, name: l.name, color: l.color, m: t ? keep(m.add(t)) : m }); tops.delete(l.id);
         }
       }
+      if (over) ground = keep(ground.add(over));
       for (const [id, m] of tops) { const l = osmLayers.find((q) => q.id === id)!; bodies.push({ id, name: l.name, color: l.color, m }); }
       if (mode === 'single') {
         if (buildings) raise.push(buildings);

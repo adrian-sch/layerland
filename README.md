@@ -62,13 +62,14 @@ Schriften: Montserrat, Barlow Condensed, Zilla Slab (SIL Open Font License, Text
 - **Satteldächer ergänzen:** Kleine, rechteckige Häuser ohne Angabe bekommen zusätzlich ein Satteldach. Das ist geraten.
 - **alle flach**
 
-**Amtliche Gebäudemodelle** (`src/lod2.ts`, standardmäßig an) ersetzen in Nordrhein-Westfalen die Gebäude der Karte: Grundriss und jede Dachfläche stammen aus dem 3D-Gebäudemodell LoD2 von Geobasis NRW.
+**Amtliche Gebäudemodelle** (`src/lod2.ts`, standardmäßig an) ersetzen in Deutschland die Gebäude der Karte: Grundriss und jede Dachfläche stammen aus den 3D-Gebäudemodellen LoD2 der Bundesländer.
 
-- Gilt bis Maßstab 1 : 20.000 und höchstens etwa 6 × 6 km, darüber stehen die Gebäude der Karte. „Alle flach“ schaltet sie ab.
-- Gebäude, die nur die Karte kennt (etwa Neubauten), bleiben stehen.
-- Eine Stadtkachel von 1 km² hat 40 bis 100 MB. Der Server kürzt sie auf etwa 1 % und legt sie unter `server/daten/.gebaeude` ab (Endpunkt `/api/gebaeude/<Ost>_<Nord>`). Beim ersten Mal dauert das je Kachel etwa 15 bis 45 Sekunden, danach geht es sofort.
-- Ohne Server lädt der Browser direkt vom Land, höchstens 150 MB.
-- Lizenz: Datenlizenz Deutschland – Zero – Version 2.0, frei nutzbar, auch gewerblich.
+- Gilt bis Maßstab 1 : 20.000 und 40 km², darüber stehen die Gebäude der Karte. „Alle flach“ schaltet sie ab.
+- Gebäude, die nur die Karte kennt (etwa Neubauten), bleiben stehen. Ebenso Wahrzeichen, die amtlich nur ein Klotz sind, in der Karte aber fein gegliedert (Berliner Dom).
+- Der Server lädt die nötigen Kacheln, kürzt sie auf etwa 1 % und legt sie unter `server/daten/.gebaeude` ab (Endpunkt `/api/gebaeude/<Land>_<Ost>_<Nord>`). Beim ersten Mal dauert das je Kachel etwa 10 Sekunden bis 2 Minuten, danach geht es sofort.
+- Ohne Server lädt der Browser direkt vom Land. Das geht nur in Nordrhein-Westfalen, höchstens 150 MB.
+- Thüringen ist eingebaut, der Landesdienst war aber am 28.12.2026 gestört und wurde deshalb nie mit echten Daten geprüft.
+- Lizenzen: Berlin und Nordrhein-Westfalen dl-de/zero-2-0; Baden-Württemberg, Brandenburg, Hamburg, Hessen, Rheinland-Pfalz, Saarland, Sachsen und Sachsen-Anhalt dl-de/by-2-0; Bayern, Bremen, Mecklenburg-Vorpommern, Niedersachsen, Schleswig-Holstein und Thüringen CC BY 4.0. Beide „by“-Lizenzen verlangen die Quellenangabe, sie steht in `QUELLEN.txt`.
 
 Bei vereinfachter Karte (ab 1 : 20.000) bleiben die Häuserblöcke flach.
 
@@ -82,7 +83,15 @@ Bei vereinfachter Karte (ab 1 : 20.000) bleiben die Häuserblöcke flach.
 
 ## Brücken
 
-Höhenmodelle enthalten keine Brücken, Straßen und Gleise liefen deshalb durchs Tal. „Brücken erhöht darstellen“ (`src/bridges.ts`) spannt die Fahrbahn zwischen den Widerlagern und füllt sie darunter massiv, ohne Bögen und ohne Stützen druckbar. Unter 0,5 mm Höhe im Druck bleibt es bei der Linie auf dem Gelände. Grenzen: Hochbrücken, deren Rampen im flachen Land beginnen (Köhlbrandbrücke), bleiben zu niedrig, weil ihre Höhe in den Daten fehlt. Liegen beide Enden außerhalb der Karte, bleibt die Brücke flach.
+Höhenmodelle enthalten keine Brücken, Straßen und Gleise liefen deshalb durchs Tal. Layerland spannt die Fahrbahn zwischen den Widerlagern (`src/bridges.ts`). Den Unterbau legt „Brücken“ unter „Karteninhalt und Farben“ fest:
+
+- **Schmale Mauer** (Standard): geschlossen, so breit wie die Fahrbahn.
+- **Breiter Sockel:** geschlossen, mit mindestens 0,8 mm Absatz je Seite neben der Fahrbahn.
+- **Damm, unten breiter:** schräge Seiten, je mm Höhe 0,2 mm breiter auf jeder Seite.
+- **Viadukt mit Bögen:** Rundbögen bis 7 mm Weite auf Pfeilern, Straßen und Flüsse laufen darunter durch. Dicht nebeneinander liegende Gleise oder Fahrbahnen teilen sich die Bögen. Wo weniger als rund 2,7 mm Platz ist, bleibt die Brücke geschlossen. Bei einer Einlege-Strecke, die über das Viadukt führt, füllt das Einlegeteil die Bögen aus.
+- **nicht erhöht:** Die Strecke folgt dem Gelände.
+
+Unter 0,5 mm Höhe im Druck bleibt es immer bei der Linie auf dem Gelände. Grenzen: Die Bögen sind einheitlich und bilden nicht das echte Bauwerk nach. Manche Geländemodelle enthalten die Brücke schon als Rücken (Pont Adolphe in Luxemburg), dort bleibt sie geschlossen. Hochbrücken, deren Rampen im flachen Land beginnen (Köhlbrandbrücke), bleiben zu niedrig, weil ihre Höhe in den Daten fehlt. Liegen beide Enden außerhalb der Karte, bleibt die Brücke flach.
 
 ## Bäume
 
@@ -123,7 +132,7 @@ Sinnvolle nächste Schritte:
 
 ## Datenquellen
 
-© OpenStreetMap contributors, Overture Maps Foundation (ODbL) über Overture-Kacheln, Overpass, Nominatim und Photon (Komoot), Gebäude in Nordrhein-Westfalen von Geobasis NRW (dl-de/zero-2-0), Rennstrecken über OpenFreeMap (© OpenMapTiles), Wahrzeichen aus dem 3D Model Repository, Kartenbild OpenStreetMap/OpenTopoMap, Höhen aus den AWS Terrain Tiles, Baumhöhen von Meta und World Resources Institute (CC BY 4.0, Bilder © 2016 Maxar). Bei Weitergabe die Quellen nennen; `QUELLEN.txt` liegt jedem ZIP bei.
+© OpenStreetMap contributors, Overture Maps Foundation (ODbL) über Overture-Kacheln, Overpass, Nominatim und Photon (Komoot), Gebäude in Deutschland aus den 3D-Gebäudemodellen LoD2 der Landesvermessungen (Lizenzen unter „Dächer“), Rennstrecken über OpenFreeMap (© OpenMapTiles), Wahrzeichen aus dem 3D Model Repository, Kartenbild OpenStreetMap/OpenTopoMap, Höhen aus den AWS Terrain Tiles, Baumhöhen von Meta und World Resources Institute (CC BY 4.0, Bilder © 2016 Maxar). Bei Weitergabe die Quellen nennen; `QUELLEN.txt` liegt jedem ZIP bei.
 
 ## Aufbau
 

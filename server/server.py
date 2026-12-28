@@ -5,10 +5,10 @@ Start:  python server.py            nur auf diesem Rechner
         python server.py --lan      im Heimnetz (z. B. Raspberry Pi)
 Einzige Abhängigkeit: rasterio.
 """
-import argparse, gzip, hashlib, http.client, json, math, operator, os, re, shutil, subprocess, sys, tarfile, tempfile, threading, time, traceback, urllib.error, urllib.request, zipfile
+import argparse, gzip, hashlib, http.client, io, json, math, operator, os, re, shutil, subprocess, sys, tarfile, tempfile, threading, time, traceback, urllib.error, urllib.request, zipfile, zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import numpy as np
 import rasterio
@@ -268,52 +268,177 @@ class Baumhoehen:
             self.merk[key] = out; return out
 
 
+class Teilabruf(io.RawIOBase):
+    """Datei im Netz, von der nur die gebrauchten Stücke geladen werden (für Archive ganzer Länder)"""
+
+    def __init__(self, url: str):
+        self.url, self.pos = url, 0
+        with self.hole(0, 0) as r:
+            if r.status != 206: raise OSError('Teilabruf nicht möglich')
+            self.size = int(r.headers['Content-Range'].split('/')[1])
+
+    def hole(self, a: int, b: int): return urllib.request.urlopen(urllib.request.Request(self.url, headers={'User-Agent': 'layerland', 'Range': f'bytes={a}-{b}'}), timeout=60)
+    def seekable(self): return True
+    def readable(self): return True
+    def tell(self): return self.pos
+    def seek(self, o, w=0): self.pos = (0, self.pos, self.size)[w] + o; return self.pos
+
+    def readinto(self, b):
+        if self.pos >= self.size or not len(b): return 0
+        with self.hole(self.pos, min(self.size, self.pos + len(b)) - 1) as r: d = r.read(len(b))
+        b[:len(d)] = d; self.pos += len(d); return len(d)
+
+
+LOD2_ST = 'https://www.geodatenportal.sachsen-anhalt.de/gfds_webshare/download/LVermGeo/Geodatenportal/Online-Bereitstellung-LVermGeo/3D/LoD2-%d.zip'
+LOD2_HB = 'https://gdi2.geo.bremen.de/inspire/download/LoD/data/LOD2_CITYGML_%s.zip'
+LOD2_SL = 'https://www.shop.lvgl.saarland.de/cloud/public.php/dav/files/NK8ndP55qAqGEZD/OD_Geb%%C3%%A4udemodelle_LoD2_gml_LK/%s_LOD2BWK_gml.zip'
+
+
 class Gebaeude:
-    """Amtliche Gebäude (LoD2, Geobasis NRW) in 1-km-Kacheln. Behalten werden nur Grundrisse und Dachflächen, das ist etwa ein Hundertstel."""
+    """Amtliche Gebäude (LoD2) der Bundesländer in Kacheln. Behalten werden nur Grundrisse und Dachflächen, das ist etwa ein Hundertstel."""
 
-    QUELLE = 'https://www.opengeodata.nrw.de/produkte/geobasis/3dg/lod2_gml/lod2_gml/'
+    # Land: Art, Adresse(n), Kachelgröße in km, erste Kachel (West, Süd), letzte (Ost, Nord). Dieselben Werte stehen in src/lod2.ts.
+    # gml = Datei je Kachel, zip = Archiv je Kachel, land = Archiv für das ganze Land oder einen Kreis, hessen = Archiv je Gemeinde
+    LAENDER = {
+        'NW': ('gml', 'https://www.opengeodata.nrw.de/produkte/geobasis/3dg/lod2_gml/lod2_gml/LoD2_32_{e}_{n}_1_NW.gml', 1, (280, 5577), (531, 5820)),
+        'NI': ('gml', 'https://lod2.s3.eu-de.cloud-object-storage.appdomain.cloud/LoD2_32_{e}_{n}_1_ni.gml', 1, (340, 5683), (675, 5990)),
+        'SH': ('gml', 'https://geodaten.schleswig-holstein.de/gaialight-sh/_apps/dladownload/massen.php?file=LoD2_32_{e}_{n}_1_SH.xml&id=4&live=2024&km=32{e10}_{n10}', 1, (420, 5910), (655, 6105)),
+        'RP': ('gml', 'https://geobasis-rlp.de/data/geb3dlo/current/gml/LoD2_32_{e}_{n}_2_RP.gml', 2, (290, 5420), (470, 5650)),
+        'BY': ('gml', 'https://download1.bayernwolke.de/a/lod2/citygml/{e}_{n}.gml', 2, (494, 5230), (880, 5610)),
+        'BW': ('zip', 'https://opengeodata.lgl-bw.de/data/lod2/LoD2_32_{e}_{n}_2_bw.zip', 2, (387, 5260), (613, 5520)),
+        'SN': ('zip', 'https://geocloud.landesvermessung.sachsen.de/public.php/dav/files/AyJqXpJAZJXomCb/lod2_33{e}_{n}_2_sn_citygml.zip', 2, (276, 5554), (504, 5730)),
+        'TH': ('zip', 'https://geoportal.geoportal-th.de/3dgebaeude/LoD2/LoD2_32_{e}_{n}_2_TH.zip', 2, (560, 5560), (760, 5726)),
+        'BB': ('zip', 'https://data.geobasis-bb.de/geobasis/daten/3d_gebaeude/lod2_gml/lod2_33{e}-{n}.zip', 1, (245, 5660), (485, 5940)),
+        'BE': ('zip', 'https://gdi.berlin.de/data/a_lod2/atom/LoD2_{e}_{n}.zip', 1, (368, 5798), (418, 5840)),
+        'MV': ('zip', 'https://www.geodaten-mv.de/dienste/gebaeude_download?index=0&dataset=8397b554-5cb9-4274-8be8-c20490d9a6e8&file=lod2_33_{e}_{n}_2_gml.zip', 2, (200, 5880), (470, 6070)),
+        'HH': ('land', ['https://daten-hamburg.de/opendata/3d_stadtmodell_lod2/LoD2-DE_HH_2026-04-28.zip'], 1, (460, 5915), (592, 5982)),
+        'HB': ('land', [LOD2_HB % 'HB', LOD2_HB % 'BHV'], 2, (464, 5872), (502, 5942)),
+        'ST': ('land', [LOD2_ST % i for i in (1, 2, 3, 4)], 2, (600, 5640), (790, 5890)),
+        'SL': ('land', [LOD2_SL % k for k in ('MZG', 'SB', 'NK', 'SLS', 'SPK', 'WND')], 1, (304, 5440), (388, 5502)),
+        'HE': ('hessen', 'https://gds.hessen.de/downloadcenter/{tag}/3D-Daten/3D-Geb%C3%A4udemodelle/3D-Geb%C3%A4udemodelle%20LoD2/{datei}', 1, (410, 5470), (590, 5725)),
+    }
     WEG = re.compile(rb'<bldg:(WallSurface|ClosureSurface|OuterFloorSurface|OuterCeilingSurface|lod2TerrainIntersection|lod2Solid)\b')
-    BLEIBT = re.compile(rb'<gml:(?:posList|Polygon)\b|</?bldg:(?:Building|BuildingPart|GroundSurface|RoofSurface)\b')
-    KENNUNG = re.compile(rb' (?:gml:id|srsDimension)="[^"]*"')
-    ALT = 180 * 86400; MAX = 1000  # nach einem halben Jahr neu laden; so viele Kacheln bleiben höchstens liegen
+    BLEIBT = re.compile(rb'<gml:posList\b[^<]*</gml:posList>|<gml:Polygon\b[^>]*>|</?bldg:(?:Building|BuildingPart|GroundSurface|RoofSurface)\b[^>]*>')
+    KENNUNG = re.compile(rb' (?:gml:id|srsDimension)="[^"]*"'); PUNKT = re.compile(rb'<gml:posList>\s*([\d.]+) ([\d.]+)')
+    ENDE = re.compile(rb'</(?:core:)?CityModel>')  # Bayern lässt den Vorsatz weg
+    ALT = 180 * 86400; MAX = 3000  # nach einem halben Jahr neu laden; so viele Kacheln bleiben höchstens liegen
 
-    def __init__(self, ordner: Path, quelle: str = ''):
-        self.ordner, self.quelle, self.laden = ordner, quelle or self.QUELLE, threading.Semaphore(3)
+    def __init__(self, ordner: Path, laender: dict | None = None):
+        self.ordner, self.laender, self.laden, self.schutz, self.inhalt, self.sperren = ordner, laender or self.LAENDER, threading.Semaphore(3), threading.Lock(), {}, {}
 
-    def kuerzen(self, zeilen, ziel):
-        weg = b''; ganz = False
-        for z in zeilen:
-            if weg:
-                if weg in z: weg = b''
-                continue
-            m = self.WEG.search(z)
-            if m:
-                ende = b'</bldg:' + m[1] + b'>'
-                if ende not in z: weg = ende
-            elif self.BLEIBT.search(z): ziel.write(self.KENNUNG.sub(b'', z.strip()) + b'\n')
-            elif b'</core:CityModel>' in z: ganz = True
+    def kuerzen(self, quelle, ziel):
+        """Liest CityGML in großen Stücken; wegfallende Abschnitte werden übersprungen, ohne sie Zeile für Zeile anzusehen."""
+        rest, weg, ganz = b'', b'', False
+        while True:
+            neu = quelle.read(1 << 20); b = rest + neu; pos = 0
+            schluss = len(b) if not neu else b.rfind(b'\n') + 1  # nur ganze Zeilen
+            while pos < schluss:
+                if weg:
+                    i = b.find(weg, pos, schluss)
+                    if i < 0: pos = schluss; break
+                    pos = i + len(weg); weg = b''
+                m = self.WEG.search(b, pos, schluss); bis = m.start() if m else schluss
+                for t in self.BLEIBT.finditer(b, pos, bis): ziel.write(self.KENNUNG.sub(b'', t[0]) + b'\n')
+                if not m: ganz = ganz or self.ENDE.search(b, pos, schluss) is not None
+                pos = bis
+                if m: weg = b'</bldg:' + m[1] + b'>'
+            rest = b[schluss:]
+            if not neu: break
         if not ganz: raise Fehler('Die amtlichen Gebäude kamen unvollständig an.')
 
-    def kachel(self, e: int, n: int) -> bytes:
-        """gzip-gepackt; leer, wo es keine Kachel gibt"""
-        datei = self.ordner / f'{e}_{n}.gml.gz'
-        with self.laden:
-            alt = datei.read_bytes() if datei.exists() else None
-            if alt is not None and time.time() - datei.stat().st_mtime < self.ALT: return alt
+    @staticmethod
+    def oeffne(url: str):
+        """Antwort oder None, wenn es die Kachel nicht gibt"""
+        try: r = urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'layerland'}), timeout=60)
+        except urllib.error.HTTPError as f:
+            if f.code == 404: return None
+            raise
+        if r.headers.get_content_type() == 'text/html':  # Schleswig-Holstein meldet Fehlendes so, andere eine Störung
+            with r: text = r.read(3000)
+            if b'konnte nicht heruntergeladen werden' in text: return None
+            raise OSError('Webseite statt Daten')
+        return r
+
+    def aus_zip(self, url: str, ziel):
+        r = self.oeffne(url)
+        if r is None: return
+        with r, tempfile.TemporaryFile() as t:
+            shutil.copyfileobj(r, t, 1 << 20)
+            with zipfile.ZipFile(t) as z:
+                for i in z.infolist():
+                    if i.filename.lower().endswith(('.gml', '.xml')):
+                        with z.open(i) as f: self.kuerzen(f, ziel)
+
+    def verzeichnis(self, url: str):
+        """Archiv im Netz mit seinen Kacheln {(Ost, Nord): Dateiname}. Gelesen wird nur das Inhaltsverzeichnis."""
+        with self.schutz:
+            alt = self.inhalt.get(url)
+            if alt and time.time() - alt[0] < 86400: return alt[1:]
+            z = zipfile.ZipFile(io.BufferedReader(Teilabruf(url), 1 << 18)); l = z.infolist()
+            if len(l) == 1 and l[0].filename.endswith('.zip') and l[0].compress_type == zipfile.ZIP_STORED: z = zipfile.ZipFile(io.BufferedReader(z.open(l[0]), 1 << 18))  # Bremen: Archiv im Archiv
+            k = {(int(m[1]), int(m[2])): i.filename for i in z.infolist() if (m := re.search(r'_(\d{3})_(\d{4})_\d_\w+\.(?:gml|xml)$', i.filename))}
+            if not k: raise OSError('Archiv ohne Kacheln')
+            self.inhalt[url] = (time.time(), k, z, threading.Lock()); return self.inhalt[url][1:]
+
+    def aus_land(self, urls: list, e: int, n: int, ziel):
+        for url in urls:  # an Kreisgrenzen steht eine Kachel in mehreren Archiven
+            k, z, lock = self.verzeichnis(url)
+            if (e, n) in k:
+                with lock, tempfile.TemporaryFile() as t:
+                    try:
+                        with z.open(k[e, n]) as f: shutil.copyfileobj(f, t, 1 << 20)
+                    except Exception: self.inhalt.pop(url, None); raise  # Datei wurde ausgetauscht: nächstes Mal neu lesen
+                    t.seek(0); self.kuerzen(t, ziel)
+
+    def aus_hessen(self, vorlage: str, e: int, n: int, ziel):
+        liste = json.loads((HERE / 'hessen_lod2.json').read_text(encoding='utf-8')); x, y = e * 1000, n * 1000
+        for name, (x0, y0, x1, y1) in liste.items():
+            if x0 >= x + 1000 or x1 <= x or y0 >= y + 1000 or y1 <= y: continue
+            ganz = self.ablage('HEg_' + hashlib.sha1(name.encode()).hexdigest()[:16], lambda t: self.aus_zip(vorlage.format(tag=time.strftime('%Y%m%d'), datei=quote(name)), t))
+            with gzip.open(ganz) as f:  # aus der Gemeinde nur die Gebäude, die in dieser Kachel beginnen
+                haus, hier = [], None
+                for z in f:
+                    if z.startswith(b'<bldg:Building>'): haus, hier = [], None
+                    haus.append(z)
+                    if hier is None and (m := self.PUNKT.match(z)): hier = x <= float(m[1]) < x + 1000 and y <= float(m[2]) < y + 1000
+                    if z.startswith(b'</bldg:Building>'):
+                        if hier: ziel.writelines(haus)
+                        haus = []
+
+    def ablage(self, name: str, fuelle) -> Path:
+        """Gepackte Datei aus der Ablage; `fuelle` schreibt sie, wenn sie fehlt oder alt ist"""
+        datei = self.ordner / f'{name}.gml.gz'
+        with self.schutz: sperre = self.sperren.setdefault(name, threading.Lock())
+        with sperre:
+            alt = datei.exists()
+            if alt and time.time() - datei.stat().st_mtime < self.ALT: return datei
             self.ordner.mkdir(exist_ok=True); fd, tmp = tempfile.mkstemp(dir=self.ordner, suffix='.teil')
             try:
-                with os.fdopen(fd, 'wb') as roh, gzip.GzipFile(fileobj=roh, mode='wb', compresslevel=6) as ziel:
-                    try:
-                        with urllib.request.urlopen(urllib.request.Request(f'{self.quelle}LoD2_32_{e}_{n}_1_NW.gml', headers={'User-Agent': 'layerland'}), timeout=30) as r: self.kuerzen(r, ziel)
-                    except urllib.error.HTTPError as f:
-                        if f.code != 404: raise
+                with os.fdopen(fd, 'wb') as roh, gzip.GzipFile(fileobj=roh, mode='wb', compresslevel=6) as ziel: fuelle(ziel)
                 os.replace(tmp, datei)
-            except (OSError, http.client.HTTPException, Fehler) as f:
-                if alt is not None: return alt
+            except (OSError, http.client.HTTPException, zipfile.BadZipFile, zlib.error, Fehler) as f:
+                print(f'Amtliche Gebäude {name}: {type(f).__name__} {f}', file=sys.stderr, flush=True)
+                if alt: return datei
                 raise f if isinstance(f, Fehler) else Fehler('Der Server mit den amtlichen Gebäuden ist nicht erreichbar.')
             finally: Path(tmp).unlink(missing_ok=True)
+            return datei
+
+    def kachel(self, land: str, e: int, n: int) -> bytes:
+        """gzip-gepackt; leer, wo es keine Kachel gibt"""
+        art, url, km, von, bis = self.laender.get(land) or (None,) * 5
+        if not art or not (von[0] <= e <= bis[0] and von[1] <= n <= bis[1]) or (e - von[0]) % km or (n - von[1]) % km: raise Fehler('Ungültige Anfrage.')
+        def fuelle(ziel):
+            if art == 'land': return self.aus_land(url, e, n, ziel)
+            if art == 'hessen': return self.aus_hessen(url, e, n, ziel)
+            u = url.format(e=e, n=n, e10=e // 10 * 10, n10=n // 10 * 10)
+            if art == 'zip': return self.aus_zip(u, ziel)
+            r = self.oeffne(u)
+            if r is not None:
+                with r: self.kuerzen(r, ziel)
+        with self.laden:
+            b = self.ablage(f'{land}_{e}_{n}', fuelle).read_bytes()
             for d in sorted(self.ordner.glob('*.gml.gz'), key=lambda d: d.stat().st_mtime)[:-self.MAX]: d.unlink(missing_ok=True)
-            return datei.read_bytes()
+            return b
 
 
 class Messung:
@@ -399,11 +524,8 @@ def handler(bestand: Bestand, page: Path, messung: Messung, baeume: Baumhoehen |
             if u.path == '/api/sources':
                 return self.json({'server': 'layerland', 'folder': str(bestand.root), 'sources': [{k: v for k, v in s.items() if k[0] != '_'} for s in bestand.scan()]})
             if u.path == '/api/stereo': return self.json(messung.stand())
-            m = re.fullmatch(r'/api/gebaeude/(\d{3})_(\d{4})', u.path)
-            if m:
-                e, n = int(m[1]), int(m[2])
-                if not (280 <= e <= 531 and 5577 <= n <= 5820): raise Fehler('Ungültige Anfrage.')
-                return self.send(200, gebaeude.kachel(e, n), 'application/gml+xml', True)
+            m = re.fullmatch(r'/api/gebaeude/([A-Z]{2})_(\d{3})_(\d{4})', u.path)
+            if m: return self.send(200, gebaeude.kachel(m[1], int(m[2]), int(m[3])), 'application/gml+xml', True)
             m = re.fullmatch(r'/api/(?:dem/([0-9a-f]{10})|baeume)', u.path)
             if m:
                 q = parse_qs(u.query)

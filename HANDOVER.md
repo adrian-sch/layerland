@@ -55,15 +55,19 @@ Geprüft: alle 64 Kacheln und alle Farbteile geschlossen, je Kachel ein Körper,
 
 ## Aufgaben
 
-### 1. Echte Dächer: Stufe 1 und 2 (NRW) erledigt (28.12.2026)
+### 1. Echte Dächer: Stufe 1 und 2 erledigt (28.12.2026)
 Stufe 1: `src/roofs.ts` baut Dachformen aus Overture und OpenStreetMap, geratene Satteldächer sind abschaltbar und standardmäßig aus.
 
-Stufe 2: `src/lod2.ts` und die Klasse `Gebaeude` im Server setzen in NRW die amtlichen LoD2-Gebäude ein. Geklärt:
-- Quelle: https://www.opengeodata.nrw.de/produkte/geobasis/3dg/lod2_gml/lod2_gml/ mit 35.022 Kacheln `LoD2_32_<Ost km>_<Nord km>_1_NW.gml` (CityGML 1.0, EPSG:25832, Höhen DHHN2016), zusammen 220 GB, Lizenz dl-de/zero-2-0. Der Browser darf direkt laden, fehlende Kacheln melden 404 aber ohne CORS-Freigabe.
-- Geometrie: je Dachfläche ein Prisma bis zum Boden, oben mit `trimByPlane` geschnitten, mit 0,015 mm Überlappung vereinigt. Teile eines Gebäudes haben denselben Bezugspunkt im Gelände, sonst bekämen durchgehende Dächer Stufen.
-- Geprüft mit `test/stadt.ts` an Hagen, Köln (Dom besser als aus OpenStreetMap) und Müngsten: alle Körper geschlossen. Die Rechenzeit verdoppelt sich etwa.
+Stufe 2: `src/lod2.ts` und die Klasse `Gebaeude` im Server setzen in Deutschland die amtlichen LoD2-Gebäude ein.
+- **Format:** überall CityGML 1.0 nach AdV-Profil, Höhen DHHN2016. Berlin, Brandenburg, Mecklenburg-Vorpommern und Sachsen in UTM 33, sonst UTM 32. Bayern schreibt die Wurzel ohne `core:`.
+- **Adressen, Kachelgröße und Raster** stehen in `Gebaeude.LAENDER` und noch einmal in `LANDS`; ein Test vergleicht beide. Baden-Württemberg beginnt bei ungeraden Kilometern.
+- **Archive ganzer Länder** (Hamburg, Bremen, Sachsen-Anhalt, Saarland) liest der Server per Teilabruf, geladen wird nur die eine Kachel. Hamburgs Adresse trägt ein Datum und muss bei neuen Ständen von Hand geändert werden.
+- **Hessen** gibt Archive je Gemeinde oder Stadtteil ab. `server/hessen_lod2.json` sagt, welches wo liegt; `server/hessen_index.py` baut es neu (etwa eine Minute).
+- **Teile ohne Grundfläche:** Sachsen modelliert Kuppeln so (Frauenkirche), dort gilt die Dachfläche als Grundriss.
+- **Geometrie:** je Dachfläche ein Prisma bis zum Boden, oben mit `trimByPlane` geschnitten, mit 0,015 mm Überlappung vereinigt. Teile eines Gebäudes haben denselben Bezugspunkt im Gelände, sonst bekämen durchgehende Dächer Stufen.
+- **Geprüft** mit `test/stadt.ts`: Hagen, Köln, Müngsten, Dresden, München, Frankfurt, Berlin, alle Körper geschlossen. Von den übrigen Ländern wurde je eine Kachel geladen und gezählt, aber kein Modell gerechnet.
 
-Offen: andere Bundesländer. Format und Aufbau sind bundesweit abgestimmt (AdV-Profil), Kachelnamen, UTM-Zone und Lizenz je Land sind **nicht geprüft**. `reader()` und `houseAreas()` sollten passen, `toUtm` kennt nur Zone 32. Weitere Referenz: Relief Web (https://relief.basmeh.de/).
+Offen: **Thüringen** antwortete nur mit „Dienst nicht verfügbar“. Adresse und Raster stammen aus einer Liste von 2022 und sind ungeprüft. Die Lizenz für Bremen, Hessen und das Saarland stammt aus zweiter Hand (https://deukos.de/blog/lod2-gebaeudemodelle-deutschland).
 
 ### 2. Baumhöhenkarte von Meta: erledigt (28.12.2026)
 Endpunkt `/api/baeume` (Klasse `Baumhoehen`), Aufbau in `src/canopy.ts`: Maxima der Karte, aufgefüllt mit einem versetzten Zufallsraster wie in `wandbild/raster.py`. Lizenz CC BY 4.0, Quellenangabe in `CANOPY_CREDIT`, mittlerer Fehler rund 2,8 m. Ob die Karte in Städten schlechter ist, sagen die Herausgeber nicht. Offen: Nadelbäume als Kegel (`leaf_type`).
@@ -73,7 +77,8 @@ Reihen und Spalten über `+`/`−` am Rahmen, Drehgriff, Meldung oder Verbreiter
 
 ### 4. Wahrzeichen, Brücken, Rennstrecken: erledigt (28.12.2026)
 - **Wahrzeichen:** 3dmr.eu (CORS vorhanden, GLB, y oben, −z Norden, Meter). Ausnahmen beim Maßstab stehen in `FIX` (`src/landmarks.ts`). Wikidata (P4896) hat weitere rund 230 STL-Modelle, dort fehlen aber Maßstab und Ausrichtung, deshalb nicht eingebaut.
-- **Brücken:** Overture `base/infrastructure`, Untertyp `bridge`, enthält jede Straßen- und Bahnbrücke als eigene Linie mit `source_tags`.
+- **Brücken:** Overture `base/infrastructure`, Untertyp `bridge`, enthält jede Straßen- und Bahnbrücke als eigene Linie mit `source_tags`. Unterbau wählbar (`p.bridges`): Mauer, Sockel, Damm, Viadukt. Brücken kommen in `model.ts` erst nach allen Ebenen zum Gelände, damit unter Bögen Fluss und Straße Platz haben. Im Druck noch nicht getestet.
+- **Menü:** Die Gruppen der Ebenenliste stehen in `GROUPS` (`src/layers.ts`), unabhängig von der Reihenfolge in `LAYERS`, die den Vorrang bestimmt.
 - **Rennstrecken** fehlen in Overture. Quelle ist OpenFreeMap (Klasse `raceway`), Reserve Overpass (war beim Testen überlastet).
 - Weitere neue Ebenen: Straßenbahn, Seilbahnen & Lifte, Flugpisten, Stege & Molen, Parkplätze.
 
@@ -95,7 +100,7 @@ Nur aus Suchergebnissen, die Seiten selbst waren nicht erreichbar.
 | [Solarplot](https://solarplot.art/) | AWS Terrain Tiles | OpenStreetMap, Baumregister einzelner Städte | DXF, IFC, 3DM, OBJ für CAD |
 | [Relief Web](https://relief.basmeh.de/) | Landesvermessungen, swissALTI3D | LoD2-Gebäude, swissBUILDINGS3D | nicht geprüft |
 
-Layerland hat beim Gelände dieselbe Grundlage (Mapterhorn) und zusätzlich eigene Dateien und die Stereomessung. Genaue Dächer (LoD2) gibt es bisher nur in NRW.
+Layerland hat beim Gelände dieselbe Grundlage (Mapterhorn) und zusätzlich eigene Dateien und die Stereomessung. Genaue Dächer (LoD2) gibt es bisher nur in Deutschland.
 
 ## Entwickeln
 Node 22, Python 3.

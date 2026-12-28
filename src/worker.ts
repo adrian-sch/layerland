@@ -3,7 +3,7 @@ import wasmUrl from 'manifold-3d/manifold.wasm?url&inline';
 import { Frame, layout } from './geo';
 import { extract, loadOsm } from './osm';
 import { addLandmarks, creditOf, loadLandmarks } from './landmarks';
-import { houseAreas, LOD2_CREDIT, loadLod2, lod2Tiles, mergeHouses } from './lod2';
+import { applyLod2, LANDS, lod2Credit, loadLod2, lod2Tiles } from './lod2';
 import { buildDecks } from './bridges';
 import { generalize, shouldGeneralize } from './generalize';
 import { loadOverture, loadPeaks, loadRaceways, RACE_CREDIT } from './overture';
@@ -83,9 +83,10 @@ async function prepare(p: Params, step: number, local: Local, treeCells?: number
   if (feat.lines.raceway?.length) dem.credits.push(RACE_CREDIT);
   if (p.lod2 && p.roofs !== 'flat' && !simple && feat.areas.building && lod2Tiles(p).length) {
     try {
-      const { houses, missing } = await loadLod2(p, local.server ? local.origin : null, (s, f) => progress(s, 0.45 + f * 0.05)), areas = houseAreas(p, houses);
-      if (areas.length) { feat.areas.building = mergeHouses(feat.areas.building, areas); notes.push('Gebäude mit amtlichen Dachformen (Geobasis NRW).'); dem.credits.push(LOD2_CREDIT); }
-      if (missing) notes.push('Ein Teil der amtlichen Gebäude ließ sich nicht laden, dort stehen die der Karte. Später noch einmal berechnen.');
+      const { houses, missing } = await loadLod2(p, local.server ? local.origin : null, (s, f) => progress(s, 0.45 + f * 0.05)), { areas, lands } = applyLod2(p, feat.areas.building, houses), names = (l: string[]) => l.map((k) => LANDS[k].name).join(', ');
+      feat.areas.building = areas; dem.credits.push(...lands.map(lod2Credit));
+      if (lands.length) notes.push(`Gebäude mit amtlichen Dachformen (${names(lands)}).`);
+      if (missing.length) notes.push(`Amtliche Gebäude waren gerade nicht vollständig erreichbar (${names(missing)}); wo sie fehlen, stehen die der Karte. Später noch einmal berechnen.`);
     } catch (e) { console.warn('LoD2', e); notes.push(e instanceof RangeError ? e.message : 'Amtliche Gebäude waren nicht erreichbar, es stehen die der Karte.'); }
   }
   if (p.landmarks && feat.areas.building) {
