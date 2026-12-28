@@ -1,8 +1,9 @@
-import { CLASSES, LOCAL, MapView } from './map';
+import { CLASSES, LOCAL, MapView, UNSURE } from './map';
 import { Preview } from './preview';
 import { Frame, layout, bboxOf } from './geo';
 import { parseTour, TOUR_FILE } from './gpx';
 import demoGpx from '../beispiele/mirador-base-torres.gpx?raw';
+import { SYMBOLS, type Marker, type MarkerKind, type SymbolId } from './markers';
 import { GROUPS, LAYER, LAYERS } from './layers';
 import { cityPreset, mountainPreset, overviewPreset, PLINTH, type Params, type Shape } from './params';
 import { ROUGH_FROM, treeStyle } from './trees';
@@ -32,13 +33,18 @@ let view: 'map' | 'sources' | '3d' = 'map';
 let shown = ''; // Geometrie-Schlüssel des zuletzt berechneten Modells
 
 /** Alles, was die Geometrie bestimmt; Farben und Namen gehören nicht dazu und wirken sofort. */
-const geometryKey = (q: Params) => JSON.stringify({ ...q, baseColor: 0, monoColor: 0, plinthColor: 0, plinthTextColor: 0, layers: Object.entries(q.layers).map(([k, l]) => [k, l.on, l.relief]), tours: q.tours.map((t) => [t.on, t.segments.length, t.segments[0]?.[0], t.segments.reduce((n, s) => n + s.length, 0)]) });
+const geometryKey = (q: Params) => JSON.stringify({ ...q, baseColor: 0, monoColor: 0, plinthColor: 0, plinthTextColor: 0, titlePlace: 0, layers: Object.entries(q.layers).map(([k, l]) => [k, l.on, l.relief]), markers: q.markers.map((m) => ({ ...m, color: 0, name: 0 })), tours: q.tours.map((t) => [t.on, t.segments.length, t.segments[0]?.[0], t.segments.reduce((n, s) => n + s.length, 0)]) });
 
 const map = new MapView($('#map'), (c) => set(c));
 let preview: Preview | null = null;
 
 function set(c: Partial<Params>, structure = false) {
   p = { ...p, ...c };
+  // Ein Titel aus der Ortssuche gilt nur, solange der Ort im Ausschnitt liegt
+  if (p.titlePlace) {
+    const [x, y] = new Frame(p).toModel(p.titlePlace.lon, p.titlePlace.lat), L = layout(p);
+    if (p.plinthTitle !== p.titlePlace.name) p = { ...p, titlePlace: undefined }; else if (Math.abs(x) > L.width / 2 || Math.abs(y) > L.height / 2) p = { ...p, plinthTitle: '', titlePlace: undefined };
+  }
   sync(structure);
   try { localStorage.setItem(STORE, JSON.stringify(p)); } catch { try { localStorage.setItem(STORE, JSON.stringify({ ...p, tours: [] })); } catch { /* Speicher gesperrt */ } }
 }
@@ -78,11 +84,12 @@ function sync(structure: boolean) {
   $('#zOut').textContent = de(p.zMult, 1) + ' ×';
   $('#tourOpts').hidden = !p.tours.length; $('#tourHint').hidden = !!p.tours.length;
   $$<HTMLInputElement>('[name=mono]').forEach((r) => { r.checked = (r.value === '1') === p.mono; });
-  $('#monoOpts').hidden = !p.mono; $('#fitRow').hidden = !p.tours.length;
+  $('#monoOpts').hidden = !p.mono; $('#fitRow').hidden = !p.tours.length && !p.markers.length;
   $('#layers').classList.toggle('mono', p.mono);
   $$('[data-format="3mf"], [data-format=parts]').forEach((b) => { b.hidden = p.mono; });
-  $('[data-format=stl]').textContent = p.mono && p.tours.some((t) => t.on) ? 'Karte und Strecke herunterladen (STL)' : 'STL herunterladen';
-  if (structure) { drawLayers(); drawTours(); }
+  $('[data-format=stl]').textContent = p.mono && (p.tours.some((t) => t.on) || p.markers.some((m) => m.on)) ? 'Karte und Einlegeteile herunterladen (STL)' : 'STL herunterladen';
+  if (structure) { drawLayers(); drawTours(); drawMarkers(); }
+  p.markers.forEach((m, i) => { const e = $<HTMLInputElement>(`#markPos${i}`), h = $(`#markOut${i}`); if (!e) return; if (e !== document.activeElement) e.value = where(m); const [x, y] = new Frame(p).toModel(m.lon, m.lat), l = layout(p); h.hidden = Math.abs(x) <= l.width / 2 && Math.abs(y) <= l.height / 2; });
   const L = layout(p), n = new Frame(p).n, [ow, oh] = outerSize(p);
   $('#facts').innerHTML = [
     ['Maßstab', `1 : ${de(Math.round(n / 10 ** Math.max(0, Math.floor(Math.log10(n)) - 2)) * 10 ** Math.max(0, Math.floor(Math.log10(n)) - 2))}`],
@@ -132,6 +139,43 @@ function drawTours() {
   )));
 }
 
+// --- Markierungen ---------------------------------------------------------
+const where = (m: { lat: number; lon: number }) => `${m.lat.toFixed(5)}, ${m.lon.toFixed(5)}`;
+const COORDS = /^(-?\d+(?:\.\d+)?)\s*[,; ]\s*(-?\d+(?:\.\d+)?)$/;
+const setMarker = (i: number, c: Partial<Marker>, structure = false) => set({ markers: p.markers.map((m, k) => (k === i ? { ...m, ...c } : m)) }, structure);
+function drawMarkers() {
+  const num = (i: number, key: 'size' | 'height', label: string, min: number, max: number) => make('label', { className: 'row' }, make('span', { textContent: label }), make('span', { className: 'num' }, make('input', { type: 'number', min: String(min), max: String(max), step: 'any', value: String(p.markers[i][key]), onchange: (e) => { const v = e.target as HTMLInputElement; if (v.value && v.checkValidity()) setMarker(i, { [key]: v.valueAsNumber }); else v.value = String(p.markers[i][key]); } }), make('i', { textContent: 'mm' })));
+  const pick = <T extends string>(i: number, label: string, key: 'kind' | 'symbol', opts: [T, string][]) => { const s = make('select', { onchange: (e) => setMarker(i, { [key]: (e.target as HTMLSelectElement).value }, true) }); s.append(...opts.map(([v, t]) => new Option(t, v, false, p.markers[i][key] === v))); return make('label', { className: 'row' }, make('span', { textContent: label }), s); };
+  $('#markers').replaceChildren(...p.markers.map((m, i) => make('div', { className: 'mark' },
+    make('div', { className: 'layer' },
+      make('input', { type: 'checkbox', checked: m.on, ariaLabel: `${m.name} anzeigen`, onchange: (e) => setMarker(i, { on: (e.target as HTMLInputElement).checked }) }),
+      make('input', { type: 'color', value: m.color, ariaLabel: `Farbe: ${m.name}`, oninput: (e) => { const color = (e.target as HTMLInputElement).value; setMarker(i, { color }); if (m.on) preview?.setColor(`mark${p.markers.slice(0, i + 1).filter((x) => x.on).length}`, color); } }),
+      make('input', { type: 'text', value: m.name, maxLength: 40, ariaLabel: 'Name der Markierung', onchange: (e) => setMarker(i, { name: (e.target as HTMLInputElement).value.trim() || 'Markierung' }) }),
+      make('span', { className: 'n' }, make('button', { type: 'button', textContent: 'Löschen', ariaLabel: `${m.name} löschen`, onclick: () => set({ markers: p.markers.filter((_, k) => k !== i) }, true) }))),
+    pick<MarkerKind>(i, 'Art', 'kind', [['house', 'Haus einfärben'], ['swap', 'Haus durch Symbol ersetzen'], ['symbol', 'Symbol aufstellen']]),
+    ...(m.kind === 'house' ? [] : [pick<SymbolId>(i, 'Symbol', 'symbol', Object.entries(SYMBOLS) as [SymbolId, string][]), num(i, 'size', 'Größe', 2, 80), num(i, 'height', 'Höhe über dem Boden', 0.4, 60)]),
+    make('label', { className: 'row' }, make('span', { textContent: 'Adresse oder Koordinaten' }), make('input', { type: 'text', id: `markPos${i}`, value: where(m), onchange: (e) => void moveMarker(i, e.target as HTMLInputElement) })),
+    make('p', { className: 'hint', id: `markOut${i}`, hidden: true, textContent: 'Liegt außerhalb des Ausschnitts.' }),
+  )));
+}
+async function moveMarker(i: number, el: HTMLInputElement) {
+  const q = el.value.trim(), c = q.match(COORDS), m = p.markers[i];
+  if (c && Math.abs(+c[1]) < 85 && Math.abs(+c[2]) <= 180) return setMarker(i, { lat: +c[1], lon: +c[2] });
+  try {
+    const hit = q ? (await geocode(q))[0] : undefined, k = p.markers.findIndex((x) => x.lat === m.lat && x.lon === m.lon && x.kind === m.kind); if (k < 0) return;
+    if (hit) setMarker(k, { lat: +hit.lat, lon: +hit.lon }); else if (q) fail('Diese Adresse wurde nicht gefunden.');
+  } catch { fail('Die Adresssuche ist nicht erreichbar. Koordinaten eingeben oder auf der Karte setzen.'); }
+  el.blur(); sync(false);
+}
+function addMarker(kind: MarkerKind) {
+  toMap(); const b = $<HTMLButtonElement>(kind === 'house' ? '#markHouse' : '#markSymbol'), text = b.textContent!; b.textContent = 'Jetzt auf die Karte klicken';
+  map.pick((at) => {
+    b.textContent = text; if (!at) return;
+    const n = p.markers.filter((m) => (m.kind === 'house') === (kind === 'house')).length + 1;
+    set({ markers: [...p.markers, { ...at, name: `${kind === 'house' ? 'Haus' : 'Symbol'} ${n}`, kind, symbol: 'heart', size: 10, height: 4, color: '#d81b3f', on: true }] }, true);
+  });
+}
+
 /** Legt den Ausschnitt mit etwas Rand um die Tour, Kachelraster und Drehung bleiben. */
 function frameTour(i: number) {
   const F = new Frame(p), L = layout(p), b = bboxOf(p.tours[i].segments.flat().map(([x, y]) => F.toModel(x, y)));
@@ -159,7 +203,7 @@ const DEM_FILE = /\.(tiff?|asc|hgt|img|zip|tgz|tar|gz)$/i;
 const meters = (v = 0) => `${de(v, v < 3 ? 1 : 0)} m`;
 function drawDem() {
   const sel = $<HTMLSelectElement>('#dem'), usable = (own ?? []).filter((s) => s.bbox);
-  const opts = [new Option('beste verfügbare', 'auto'), new Option('Standard, 30 m weltweit', 'standard'), new Option('Mapterhorn, amtlich', 'mapterhorn'), ...usable.map((s) => new Option(`${s.name} (${meters(s.resolution)})`, `lokal:${s.id}`))];
+  const opts = [new Option('beste verfügbare', 'auto'), new Option('älteres 30-m-Modell, weltweit', 'standard'), new Option('Mapterhorn, amtlich', 'mapterhorn'), ...usable.map((s) => new Option(`${s.name} (${meters(s.resolution)})`, `lokal:${s.id}`))];
   if (!opts.some((o) => o.value === p.dem)) opts.push(new Option('nicht erreichbare Datei', p.dem));
   sel.replaceChildren(...opts); sel.value = p.dem;
   $('#ownOff').hidden = !!own; $('#ownOn').hidden = !own;
@@ -169,6 +213,8 @@ function drawDem() {
     if (s.errors.length) d.append(make('p', { className: 'bad', textContent: s.errors.join(' ') }));
     return d;
   }));
+  $('#legend').querySelectorAll('.unsure').forEach((e) => e.remove());
+  if (usable.some((s) => s.uncertain)) $('#legend').append(...UNSURE.map(([, c, t]) => { const i = make('i'); i.style.background = c; return make('span', { className: 'unsure' }, i, new Text(t)); }));
   map.setLocal(usable, (s) => set({ dem: `lokal:${s.id}` }));
 }
 async function loadOwn() {
@@ -202,7 +248,7 @@ function drawSources() {
   const picked = p.dem.startsWith('lokal:') ? (own ?? []).find((s) => `lokal:${s.id}` === p.dem) : undefined;
   $('#demHint').textContent = p.dem === 'standard' ? 'Weltweites Geländemodell, Details ab etwa 30 bis 60 m.'
     : p.dem.startsWith('lokal:') ? (picked && overlaps(p, picked) ? `Aus eigener Datei: ${picked.name} (${meters(picked.resolution)}). Außerhalb gilt das 30-m-Modell.` : 'Die gewählte Datei deckt diesen Ausschnitt nicht ab.')
-    : names.length ? `Hier verfügbar: ${names.join(', ')}.` : avail ? 'Hier gibt es nur das weltweite 30-m-Modell.' : availError ? 'Verfügbare Quellen ließen sich gerade nicht abfragen.' : '';
+    : names.length ? `Hier verfügbar: ${names.join(', ')}.` : avail ? 'Hier gibt es nur das weltweite 30-m-Modell Copernicus.' : availError ? 'Verfügbare Quellen ließen sich gerade nicht abfragen.' : '';
   if (view !== 'sources') return;
   if (!p.terrain) { $('#srcList').replaceChildren(make('p', { className: 'hint', textContent: 'Das Gelände ist ausgeschaltet. Schalte links „Höhenrelief“ ein, um eine Quelle zu wählen.' })); return; }
   const row = (value: string, name: string, detail: string, color = '') => {
@@ -211,10 +257,10 @@ function drawSources() {
   };
   const color = (res: number) => CLASSES.find((c) => res <= c[0])?.[1] ?? '';
   const rows = [
-    row('auto', 'Beste verfügbare', names.length ? 'nimmt automatisch die feinste Quelle' : 'hier zurzeit das 30-m-Modell'),
+    row('auto', 'Beste verfügbare', names.length ? 'nimmt automatisch die feinste Quelle' : 'hier das 30-m-Modell Copernicus'),
     ...mine.map((s) => row(`lokal:${s.id}`, s.name, `eigene Datei, ${meters(s.resolution)}${s.license ? `, ${s.license}` : ''}`, LOCAL)),
     ...(avail?.length ? [row('mapterhorn', 'Amtliche Daten', avail.slice(0, 3).map((q) => `${q.s.name.split(/, | \(| - /)[0]}, ${meters(q.s.resolution)}, ${covers(q.share)}`).join('; '), color(avail[0].s.resolution))] : []),
-    row('standard', '30-m-Modell', 'weltweit, ohne feine Felsformen', '#fff'),
+    row('standard', 'Älteres 30-m-Modell', 'weltweit, ohne Baumkronen und Dächer, im Hochgebirge ungenauer', '#fff'),
   ];
   if (!rows.some((r) => r.querySelector('input')!.checked)) rows.push(row(p.dem, picked?.name ?? (p.dem === 'mapterhorn' ? 'Amtliche Daten' : 'Eigene Datei'), !picked && p.dem === 'mapterhorn' && !avail ? 'wird geprüft' : 'gewählt, liegt aber nicht in diesem Ausschnitt'));
   const focus = document.activeElement instanceof HTMLInputElement && document.activeElement.name === 'demPick';
@@ -314,17 +360,15 @@ async function geocode(q: string): Promise<Hit[]> {
   return j.features.map(({ geometry: { coordinates: [lon, lat] }, properties: o }) => ({ lat, lon, display_name: [...new Set([o.name, o.city, o.county, o.state, o.country].filter(Boolean))].join(', ') }));
 }
 
-let autoTitle = '';
 async function search() {
   const q = $<HTMLInputElement>('#q').value.trim(), box = $('#results');
   if (!q) return;
   const jump = (lat: number, lon: number, name = '') => {
     box.hidden = true;
     // Gefundener Ort wird Sockelname, solange dort nichts Eigenes steht
-    set({ lat, lon, ...((!p.plinthTitle || p.plinthTitle === autoTitle) && name && { plinthTitle: name }) });
-    if (name) autoTitle = p.plinthTitle === name ? name : autoTitle;
+    set({ lat, lon, ...((!p.plinthTitle || p.titlePlace) && name && { plinthTitle: name, titlePlace: { name, lat, lon } }) });
     toMap(); map.fit(); };
-  const c = q.match(/^(-?\d+(?:\.\d+)?)\s*[,; ]\s*(-?\d+(?:\.\d+)?)$/);
+  const c = q.match(COORDS);
   if (c && Math.abs(+c[1]) < 85 && Math.abs(+c[2]) <= 180) return jump(+c[1], +c[2]);
   box.hidden = false; box.replaceChildren(make('p', { textContent: 'Suche läuft' }));
   try {
@@ -356,8 +400,9 @@ $('#demo').onclick = () => void addGpx([new File([demoGpx], 'Mirador Base Torres
 $$('[data-preset]').forEach((b) => b.addEventListener('click', () => { 
   // Der gewählte Ort bleibt; nur Stil und Größe wechseln.
   const make = { city: cityPreset, overview: overviewPreset, mountain: mountainPreset }[b.dataset.preset as 'city']!;
-  set({ ...make(), lat: p.lat, lon: p.lon, source: p.source, tours: p.tours, tourWidth: p.tourWidth, tourRelief: p.tourRelief, tourFit: p.tourFit, mono: p.mono, monoColor: p.monoColor, dem: p.dem, nozzle: p.nozzle, fine: p.fine, roofs: p.roofs, lod2: p.lod2, landmarks: p.landmarks, bridges: p.bridges, treeSource: p.treeSource, ...Object.fromEntries(Object.entries(p).filter(([k]) => k.startsWith('plinth'))) }, true); toMap(); map.fit(); }));
+  set({ ...make(), lat: p.lat, lon: p.lon, source: p.source, tours: p.tours, markers: p.markers, tourWidth: p.tourWidth, tourRelief: p.tourRelief, tourFit: p.tourFit, mono: p.mono, monoColor: p.monoColor, dem: p.dem, nozzle: p.nozzle, fine: p.fine, roofs: p.roofs, lod2: p.lod2, landmarks: p.landmarks, bridges: p.bridges, treeSource: p.treeSource, ...Object.fromEntries(Object.entries(p).filter(([k]) => k.startsWith('plinth'))) }, true); toMap(); map.fit(); }));
 $$('[data-format]').forEach((b) => b.addEventListener('click', () => download(b.dataset.format as Format)));
+$('#markHouse').onclick = () => addMarker('house'); $('#markSymbol').onclick = () => addMarker('symbol');
 $('#here').onclick = () => { const c = map.map.getCenter(); toMap(); set({ lat: c.lat, lon: c.lng }); };
 $('#go').onclick = search;
 $('#q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); void search(); } });
@@ -386,9 +431,17 @@ function drawStereo() {
   $('#stereoText').textContent = on ? `${job!.name}: ${job!.text}` : here && stereoNote ? stereoNote : STEREO_INTRO;
   $('#stereoBar').hidden = !on; if (on) $<HTMLProgressElement>('#stereoBar').value = job!.progress;
   $('#stereo').hidden = on || (here && !!stereoNote); $('#stereoStop').hidden = !on;
-  $('#stereoGo').hidden = on || !here || !stereoOk || !stereo?.ready;
+  $('#stereoGo').hidden = $('#stereoNameRow').hidden = on || !here || !stereoOk || !stereo?.ready;
 }
 let stereoOk = false;
+/** Vorschlag für den Namen einer Messung: Ort in der Mitte des Ausschnitts samt Koordinaten, unabhängig vom Sockeltitel */
+async function placeName(lat: number, lon: number): Promise<string> {
+  const at = `${de(lat, 3)} ${de(lon, 3)}`;
+  try {
+    const nominatim = location.protocol !== 'file:', r = await fetch(nominatim ? `https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=13&accept-language=de&lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}` : `https://photon.komoot.io/reverse?lang=de&lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}`), j = await r.json();
+    const name = nominatim ? j.name || j.display_name?.split(',')[0] : j.features?.[0]?.properties?.name; return name ? `${name} ${at}` : `Messung ${at}`;
+  } catch { return `Messung ${at}`; }
+}
 function note(text: string, ok = false) { stereoFor = stereoKey(); stereoNote = text; stereoOk = ok; drawStereo(); }
 /** Fragt den Server, solange eine Messung läuft; auch nach dem Neuladen der Seite. */
 async function pollStereo() {
@@ -413,14 +466,15 @@ $('#stereo').onclick = async () => {
   if (km > 14) return note('Der Ausschnitt ist zu groß. Messen geht bis 14 km Breite.');
   b.disabled = true; $('#stereoText').textContent = 'Satellitenbilder werden gesucht';
   try {
-    const r = await stereoCheck(p); if (key !== stereoKey()) return;
+    const [r, name] = await Promise.all([stereoCheck(p), placeName(p.lat, p.lon)]); if (key !== stereoKey()) return;
+    $<HTMLInputElement>('#stereoName').value = name;
     if (r.ok !== 'nein') void pollStereo();
     note(`${r.text} ${r.ok === 'nein' ? '' : !stereo ? 'Zum Messen muss das Tool über den Layerland-Server laufen.' : stereo.ready === false ? 'Auf dem Server fehlt noch die Messsoftware: das Installationsskript dort einmal ausführen.' : 'Die Messung dauert einige Minuten, auf dem Raspberry Pi deutlich länger. Du kannst solange weiterarbeiten.'}`.trim(), r.ok !== 'nein');
   } catch { note('Das Verzeichnis der Satellitenbilder ist gerade nicht erreichbar.'); stereoNote = $('#stereoText').textContent!; $('#stereo').hidden = false; } finally { b.disabled = false; }
 };
 $('#stereoGo').onclick = async () => {
   $<HTMLButtonElement>('#stereoGo').disabled = true;
-  try { stereo = await stereoState('PUT', { name: p.plinthTitle.trim() || `Messung ${p.lat.toFixed(3)}, ${p.lon.toFixed(3)}`, lat: p.lat, lon: p.lon, km: stereoKm(p) }); drawStereo(); stereoTimer = window.setTimeout(pollStereo, 800); }
+  try { stereo = await stereoState('PUT', { name: $<HTMLInputElement>('#stereoName').value.trim() || `Messung ${de(p.lat, 3)} ${de(p.lon, 3)}`, lat: p.lat, lon: p.lon, km: stereoKm(p) }); drawStereo(); stereoTimer = window.setTimeout(pollStereo, 800); }
   catch (e) { note((e as Error).message); } finally { $<HTMLButtonElement>('#stereoGo').disabled = false; }
 };
 $('#stereoStop').onclick = async () => { try { await stereoState('DELETE'); } catch { /* der nächste Abruf zeigt den Stand */ } void pollStereo(); };

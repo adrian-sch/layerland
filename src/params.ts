@@ -1,4 +1,5 @@
 import { LAYERS } from './layers';
+import type { Marker } from './markers';
 
 export type BridgeStyle = 'flat' | 'wall' | 'wide' | 'dam' | 'arch';
 export type Shape = 'rect' | 'hex' | 'circle';
@@ -18,7 +19,7 @@ export interface Params {
   base: number;
   terrain: boolean;
   zMult: number;
-  /** Höhenquelle: auto = beste verfügbare, standard = 30 m weltweit, mapterhorn, lokal:<id> */
+  /** Höhenquelle: auto = beste verfügbare, standard = älteres 30-m-Modell (AWS), mapterhorn, lokal:<id> */
   dem: string;
   smooth: number;
   resolution: number;
@@ -55,6 +56,8 @@ export interface Params {
   treeSource: 'measured' | 'forest';
   treeDensity: 'loose' | 'medium' | 'dense';
   tours: Tour[];
+  /** hervorgehobene Häuser und Symbole */
+  markers: Marker[];
   tourWidth: number;
   tourRelief: number;
   /** einfarbiger Druck: Karte in einer Farbe, jede Tour als eigenes Teil zum Einsetzen */
@@ -65,6 +68,8 @@ export interface Params {
   plinth: 'none' | 'rim' | 'flush';
   plinthHeight: number; plinthMargin: number;
   plinthTitle: string;
+  /** Ort, zu dem ein automatisch eingetragener Titel gehört; fehlt bei eigenem Text */
+  titlePlace?: { name: string; lat: number; lon: number };
   plinthSub: 'none' | 'coords' | 'dms' | 'text'; plinthSubText: string;
   plinthPlace: 'below' | 'beside' | 'opposite';
   plinthSide: 's' | 'e' | 'n' | 'w';
@@ -84,7 +89,7 @@ const layerSet = (...on: string[]) =>
 
 const COMMON = {
   rotation: 0, shape: 'rect' as Shape, tileW: 150, tileH: 150, gap: 0.2, base: 3, clampSea: true, dem: 'auto', peaks: false, trees: 'off' as const, treeSource: 'measured' as const, treeSize: 2.4, treeDensity: 'medium' as const, ...PLINTH,
-  buildingMult: 1, roofs: 'data' as const, lod2: true, landmarks: true, bridges: 'wall' as const, minBuilding: 0.8, nozzle: 0.4, fine: 'warn' as const, roadDetail: 0, source: 'overture' as const, simplifyMap: 'auto' as const, colorDepth: 0.8, tourWidth: 1.2, tourRelief: 0.8, mono: false, monoColor: '#f3f2ee', tourFit: 0.15, tours: [] as Tour[],
+  buildingMult: 1, roofs: 'data' as const, lod2: true, landmarks: true, bridges: 'wall' as const, minBuilding: 0.8, nozzle: 0.4, fine: 'warn' as const, roadDetail: 0, source: 'overture' as const, simplifyMap: 'auto' as const, colorDepth: 0.8, tourWidth: 1.2, tourRelief: 0.8, mono: false, monoColor: '#f3f2ee', tourFit: 0.15, tours: [] as Tour[], markers: [] as Marker[],
 };
 export const cityPreset = (): Params => ({
   ...COMMON, lat: 47.9959, lon: 7.8522, groundWidth: 2400, cols: 2, rows: 2, terrain: true, zMult: 1, smooth: 1.5,

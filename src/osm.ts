@@ -5,6 +5,7 @@ import { roofOf, type Roof } from './roofs';
 import type { Landmark } from './landmarks';
 import type { Shell } from './lod2';
 import type { Deck, Span } from './bridges';
+import type { Mark } from './markers';
 
 interface LL { lat: number; lon: number }
 export interface OsmElement {
@@ -14,9 +15,9 @@ export interface OsmElement {
   members?: { type: string; role: string; geometry?: (LL | null)[] }[];
 }
 /** Fläche: Ringe nach Gerade-Ungerade-Regel; bei nur einem Ring gegen den Uhrzeigersinn. */
-export interface Area { rings: Pt[][]; /** aus mehreren Kacheln: einzeln auswerten, dann vereinigen */ parts?: Pt[][][]; bbox: BBox; height?: number; roof?: Roof; landmark?: Landmark; /** amtliche Dachflächen */ shell?: Shell }
+export interface Area { rings: Pt[][]; /** aus mehreren Kacheln: einzeln auswerten, dann vereinigen */ parts?: Pt[][][]; bbox: BBox; height?: number; roof?: Roof; landmark?: Landmark; /** amtliche Dachflächen */ shell?: Shell; /** gemeinsamer Schlüssel aller Teile eines Hauses */ whole?: object }
 export interface Line { pts: Pt[]; width: number; bbox: BBox; /** Bach */ minor?: boolean }
-export interface Features { areas: Record<string, Area[]>; lines: Record<string, Line[]>; notes: string[]; /** Brücken aus den Kartendaten und die daraus gebauten Fahrbahnen */ spans?: Span[]; decks?: Deck[] }
+export interface Features { areas: Record<string, Area[]>; lines: Record<string, Line[]>; notes: string[]; /** Brücken aus den Kartendaten und die daraus gebauten Fahrbahnen */ spans?: Span[]; decks?: Deck[]; marks?: Mark[] }
 
 export const MAX_BUILDING_SCALE = 60000;
 const SERVERS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
@@ -255,16 +256,17 @@ export function extract(p: Params, els: OsmElement[], fine = false): Features {
   if (parts.length) {
     // Besteht ein Gebäude aus Teilen mit eigenen Höhen, ersetzt deren Summe den Gesamtumriss.
     areas.building = areas.building.filter((o) => {
-      let sum = 0;
+      let sum = 0; const mine: Area[] = [];
       const size = Math.max(...o.rings.map(signedArea)), m = o.rings[0].reduce((s, v) => [s[0] + v[0] / o.rings[0].length, s[1] + v[1] / o.rings[0].length] as Pt, [0, 0] as Pt);
       for (const q of parts) {
         // Doppelt erfasst: Ein mindestens gleich hoher Gebäudeteil umschließt den Umriss, etwa ein Kasten in einer Turmspitze
         if (q.roof && q.height! >= o.height! * 0.99 && q.bbox.x0 <= o.bbox.x0 + 0.1 && q.bbox.x1 >= o.bbox.x1 - 0.1 && q.bbox.y0 <= o.bbox.y0 + 0.1 && q.bbox.y1 >= o.bbox.y1 - 0.1 && signedArea(q.rings[0]) > size * 0.95 && inRing(m[0], m[1], q.rings[0])) return false;
         if (q.bbox.x0 < o.bbox.x0 - 0.1 || q.bbox.x1 > o.bbox.x1 + 0.1 || q.bbox.y0 < o.bbox.y0 - 0.1 || q.bbox.y1 > o.bbox.y1 + 0.1) continue;
         const r = q.rings[0], c = r.reduce((m, v) => [m[0] + v[0] / r.length, m[1] + v[1] / r.length] as Pt, [0, 0] as Pt);
-        if (o.rings.some((R) => inRing(c[0], c[1], R))) sum += signedArea(r);
+        if (o.rings.some((R) => inRing(c[0], c[1], R))) { sum += signedArea(r); mine.push(q); }
       }
-      return sum < 0.8 * Math.max(...o.rings.map(signedArea));
+      if (sum < 0.8 * Math.max(...o.rings.map(signedArea))) return true;
+      for (const q of mine) q.whole ??= o; return false;
     }).concat(parts);
   }
   if (coast.length) {

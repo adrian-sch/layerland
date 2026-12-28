@@ -1,16 +1,24 @@
-import { Frame, bboxOf, type BBox, type Pt } from './geo';
+import { Frame, bboxOf, inRing, overlaps, type BBox, type Pt } from './geo';
 import type { BridgeStyle, Params } from './params';
+import type { Area, Line } from './osm';
 import { heightAt, type Field } from './terrain';
 
 /** Brückenabschnitt einer Straße oder Bahn aus den Kartendaten, in Modell-mm */
 export interface Span { layer: string; pts: Pt[]; width: number }
 /** Fahrbahn einer Brücke; z = mm über dem tiefsten Geländepunkt wie im Höhenraster */
-export interface Deck { layer: string; pts: Pt[]; z: number[]; width: number; bbox: BBox; /** Unterbau: Absatz je Seite in mm und Zunahme der halben Breite je mm Tiefe */ ledge?: number; slope?: number }
-/** Bogenöffnung quer durch eine Brücke: Mitte, Richtung der Fahrbahn, lichte Weite, Scheitelhöhe und Reichweite nach links und rechts */
-export interface Opening { x: number; y: number; dir: Pt; span: number; crown: number; left: number; right: number }
+export interface Deck { layer: string; pts: Pt[]; z: number[]; width: number; bbox: BBox; /** Unterbau: Absatz je Seite in mm und Zunahme der halben Breite je mm Tiefe */ ledge?: number; slope?: number; /** Anfang und Ende gerade abgeschnitten, weil dort die Strecke am Boden anschließt */ square?: [boolean, boolean] }
+/** Öffnung quer durch eine Brücke, als Bogen oder als niedrige Durchfahrt mit gerader Decke (`flat`), `under` = tiefere Brücken, die darin stehen bleiben: Mitte, Richtung der Fahrbahn, lichte Weite, Scheitelhöhe und Reichweite nach links und rechts */
+export interface Opening { x: number; y: number; dir: Pt; span: number; crown: number; left: number; right: number; flat?: boolean; under?: Deck[] }
 
 const JOIN = 2.5; // m: so nah liegende Enden gehören zusammen (Kacheln der Kartendaten sind auf etwa 1 m gerundet)
 const MIN_RISE = 0.5; // mm: flachere Brücken bleiben als gewöhnliche Linie auf dem Gelände
+
+const crossing = (a: Pt[], b: Pt[]) => {
+  if (!overlaps(bboxOf(a), bboxOf(b))) return false;
+  const side = (p: Pt, q: Pt, r: Pt) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+  for (let i = 1; i < a.length; i++) for (let j = 1; j < b.length; j++) if (side(a[i - 1], a[i], b[j - 1]) * side(a[i - 1], a[i], b[j]) < 0 && side(b[j - 1], b[j], a[i - 1]) * side(b[j - 1], b[j], a[i]) < 0) return true;
+  return false;
+};
 
 /** Breite der Fahrbahn und Form des Unterbaus. Hohe, schmale Wände wackeln beim Drucken; Sockel und Damm lösen das unten, die Fahrbahn bleibt dort schmal. */
 function profile(p: Params, w: number, rise: number): { width: number; ledge: number; slope: number } {
@@ -26,7 +34,7 @@ function profile(p: Params, w: number, rise: number): { width: number; ledge: nu
  * Den Unterbau bestimmt `p.bridges`; Bögen schneidet `archOpenings` heraus.
  */
 export function buildDecks(p: Params, field: Field, spans: Span[]): Deck[] {
-  const mm = 1000 / new Frame(p).n, tol = Math.max(0.02, JOIN * mm), nodes: { x: number; y: number; ends: { e: number; out: Pt }[]; h: number; fixed: boolean }[] = [], cells = new Map<string, number[]>();
+  const mm = 1000 / new Frame(p).n, tol = Math.max(0.02, JOIN * mm), nodes: { x: number; y: number; ends: { e: number; out: Pt }[]; h: number; fixed: boolean; /** Stelle hinter dem Ende, an der das Gelände die Fahrbahn wieder erreicht */ on?: Pt }[] = [], cells = new Map<string, number[]>();
   const node = ([x, y]: Pt) => {
     const a = Math.floor(x / tol), b = Math.floor(y / tol);
     for (let i = a - 1; i <= a + 1; i++) for (let j = b - 1; j <= b + 1; j++) for (const k of cells.get(`${i},${j}`) ?? []) if (Math.hypot(nodes[k].x - x, nodes[k].y - y) <= tol) return k;
@@ -42,8 +50,10 @@ export function buildDecks(p: Params, field: Field, spans: Span[]): Deck[] {
   });
   const inside = (x: number, y: number) => x > field.x0 && y > field.y0 && x < field.x0 + (field.nx - 1) * field.step && y < field.y0 + (field.ny - 1) * field.step;
   for (const v of nodes) if (v.ends.length === 1 && inside(v.x, v.y)) {
-    // Ein paar Meter hinter dem Ende nachsehen: Die Kante der Böschung liegt oft nicht genau am Brückenende
-    const [dx, dy] = v.ends[0].out; v.fixed = true; v.h = Math.max(...[0, 4, 8].map((m) => heightAt(field, v.x + dx * m * mm, v.y + dy * m * mm)));
+    const [dx, dy] = v.ends[0].out; v.fixed = true; v.h = -Infinity;
+    // Die Kante der Böschung liegt oft nicht genau am Brückenende, und geglättetes Gelände fällt davor schon ab: weitergehen, solange es noch deutlich steigt
+    const far = Math.max(8 * mm, Math.min(5, 2.5 * p.smooth)), inc = Math.min(0.4, far / 4);
+    for (let m = 0, wait = 0; m <= far + 1e-6 && wait < 3; m += inc, wait++) { const x = v.x + dx * m, y = v.y + dy * m, h = heightAt(field, x, y); if (!m || h > v.h + 0.07 * inc) { v.h = h; v.on = m ? [x, y] : undefined; wait = 0; } }
   }
   // Zusammenhängende Brücken getrennt behandeln
   const group = new Int32Array(nodes.length).fill(-1), groups: number[][] = [];
@@ -52,7 +62,7 @@ export function buildDecks(p: Params, field: Field, spans: Span[]): Deck[] {
     for (let k = 0; k < list.length; k++) for (const { e } of nodes[list[k]].ends) for (const o of [edges[e].a, edges[e].b]) if (group[o] < 0) { group[o] = groups.length; list.push(o); }
     groups.push(list);
   }
-  const out: Deck[] = [];
+  const out: Deck[] = [], found: { rise: number; decks: { s: Span; pts: Pt[]; z: number[]; square: [boolean, boolean] }[] }[] = [];
   groups.forEach((list, g) => {
     const known = list.filter((i) => nodes[i].fixed), mine = edges.filter((e) => group[e.a] === g);
     if (!known.length) return; // beide Enden außerhalb der Karte: Höhe unbekannt
@@ -69,22 +79,29 @@ export function buildDecks(p: Params, field: Field, spans: Span[]): Deck[] {
     let rise = 0;
     const decks = mine.map(({ s, a, b, at, len }) => {
       const pts: Pt[] = [], z: number[] = [], add = (q: Pt, d: number) => { const h = nodes[a].h + ((nodes[b].h - nodes[a].h) * d) / len, t = heightAt(field, q[0], q[1]); if (inside(q[0], q[1])) rise = Math.max(rise, h - t); pts.push(q); z.push(Math.max(h, t)); };
+      if (nodes[a].on) { pts.push(nodes[a].on); z.push(nodes[a].h); } // bis zur Böschung weiterführen, sonst bleibt am Ende eine Stufe
       add(s.pts[0], 0);
       for (let i = 1; i < s.pts.length; i++) {
         const [p0, p1] = [s.pts[i - 1], s.pts[i]], d = at[i] - at[i - 1], n = Math.max(1, Math.ceil(d / 3)); if (d < 1e-6) continue;
         for (let k = 1; k <= n; k++) add([p0[0] + ((p1[0] - p0[0]) * k) / n, p0[1] + ((p1[1] - p0[1]) * k) / n], at[i - 1] + (d * k) / n);
       }
-      return { s, pts, z };
+      if (nodes[b].on) { pts.push(nodes[b].on); z.push(nodes[b].h); }
+      return { s, pts, z, square: [nodes[a].fixed, nodes[b].fixed] as [boolean, boolean] };
     });
-    if (rise < MIN_RISE) return;
-    for (const d of decks) if (d.pts.length > 1) out.push({ layer: d.s.layer, pts: d.pts, z: d.z, bbox: bboxOf(d.pts), ...profile(p, d.s.width, rise) });
+    found.push({ rise, decks });
   });
+  // An Kreuzungen alles anheben, was sich berührt, sonst verschwindet die eine Strecke in der Wand der anderen
+  const up = new Set(found.filter((g) => g.rise >= MIN_RISE)), queue = [...up];
+  for (let g; (g = queue.pop());) for (const o of found) if (!up.has(o) && o.rise >= 0.15 && o.decks.some((a) => g!.decks.some((b) => crossing(a.pts, b.pts)))) { up.add(o); queue.push(o); }
+  for (const { rise, decks } of found) if ([...up].some((g) => g.decks === decks)) {
+    for (const d of decks) if (d.pts.length > 1) out.push({ layer: d.s.layer, pts: d.pts, z: d.z, bbox: bboxOf(d.pts), square: d.square, ...profile(p, d.s.width, rise) });
+  }
   return out;
 }
 
 const MAX_SPAN = 7; // mm: so weit druckt ein Rundbogen ohne Stützen sauber
-/** Dicke über dem Bogenscheitel in mm; die Farbschicht der Fahrbahn muss hineinpassen */
-export const spandrel = (p: Params) => Math.max(1.2, p.colorDepth + 0.5);
+/** Dicke der Fahrbahn über einer Öffnung in mm; die Farbschicht wird dafür notfalls dünner */
+export const spandrel = (p: Params) => (p.bridges === 'arch' ? Math.max(1.2, p.colorDepth + 0.5) : 0.8);
 
 /**
  * Bogenöffnungen für Viadukte. Aneinanderstoßende Abschnitte zählen als eine Brücke, damit die Pfeiler gleichmäßig stehen.
@@ -146,6 +163,48 @@ export function archOpenings(p: Params, field: Field, decks: Deck[]): Opening[] 
       i = j;
     }
     for (const q of s) done.push({ ...q, w });
+  }
+  return out;
+}
+
+const WIDE = 9; // mm: so weit spannt eine gerade Decke ohne Stützen
+/** Durchfahrten in geschlossenen Brücken, wo unten Straßen, Gleise, Wasser oder tiefere Brücken queren und die Höhe reicht. */
+export function passages(p: Params, field: Field, decks: Deck[], feat: { lines: Record<string, Line[]>; areas: Record<string, Area[]> }): Opening[] {
+  const out: Opening[] = [], roof = spandrel(p), STEP = 0.2, on = (id: string) => p.layers[id]?.on, relief = (id: string) => Math.max(0, p.layers[id]?.relief ?? 0);
+  const lines = Object.entries(feat.lines).filter(([id]) => on(id) && id !== 'lift').flatMap(([id, l]) => l.map((q) => ({ ...q, up: relief(id) }))), water = on('water') ? feat.areas.water ?? [] : [];
+  const parallel = (a: Pt, b: Pt, dir: Pt) => Math.abs((b[0] - a[0]) * dir[0] + (b[1] - a[1]) * dir[1]) > 0.85 * Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const dist = (x: number, y: number, a: Pt, b: Pt) => { const u = b[0] - a[0], v = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * u + (y - a[1]) * v) / (u * u + v * v || 1))); return [Math.hypot(x - a[0] - t * u, y - a[1] - t * v), t]; };
+  for (const d of decks) {
+    const high = Math.max(...d.z), half = d.width / 2 + (d.ledge ?? 0) + (d.slope ?? 0) * Math.max(0, high - Math.min(...d.pts.map((q) => heightAt(field, q[0], q[1])))), B = d.bbox, near = (b: BBox, w: number) => overlaps(b, B, half + w);
+    const segs = lines.filter((l) => near(l.bbox, l.width)).flatMap((l) => l.pts.slice(1).map((b, i) => ({ a: l.pts[i], b, r: l.width / 2 + 0.2, up: l.up })).filter((q) => near(bboxOf([q.a, q.b]), q.r)));
+    const under = decks.filter((o) => o !== d && near(o.bbox, o.width)).flatMap((o) => o.pts.slice(1).map((b, i) => ({ o, a: o.pts[i], b, r: o.width / 2 + 0.2, z0: o.z[i], z1: o.z[i + 1], up: relief(o.layer) }))), lakes = water.filter((a) => near(a.bbox, 0));
+    if (!segs.length && !under.length && !lakes.length) continue;
+    const s: { x: number; y: number; z: number; dir: Pt; open: boolean; under: Set<Deck> }[] = []; let rest = 0;
+    for (let i = 1; i < d.pts.length; i++) {
+      const a = d.pts[i - 1], b = d.pts[i], len = Math.hypot(b[0] - a[0], b[1] - a[1]); if (len < 1e-6) continue;
+      const dir: Pt = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+      for (; rest <= len; rest += STEP) {
+        const f = rest / len, x = a[0] + (b[0] - a[0]) * f, y = a[1] + (b[1] - a[1]) * f, z = d.z[i - 1] + (d.z[i] - d.z[i - 1]) * f; let open = false, floor = -Infinity; const low = new Set<Deck>();
+        for (const k of [-1, -0.5, 0, 0.5, 1]) {
+          const u = x - dir[1] * k * half, v = y + dir[0] * k * half; floor = Math.max(floor, heightAt(field, u, v));
+          for (const q of segs) if (dist(u, v, q.a, q.b)[0] < q.r && !parallel(q.a, q.b, dir)) { open = true; floor = Math.max(floor, heightAt(field, u, v) + q.up); }
+          for (const q of under) if (!parallel(q.a, q.b, dir)) { const [e, t] = dist(u, v, q.a, q.b), h = q.z0 + (q.z1 - q.z0) * t + q.up; if (e < q.r && h < z) { open = true; floor = Math.max(floor, h); low.add(q.o); } }
+          if (!open && lakes.some((w) => w.rings.reduce((c, r) => c !== inRing(u, v, r), false))) open = true;
+        }
+        s.push({ x, y, z, dir, open: open && z - roof - floor >= 0.5, under: low });
+      }
+      rest -= len;
+    }
+    const runs: [number, number][] = [];
+    for (let i = 0; i < s.length; i++) if (s[i].open) { let j = i; while (j + 1 < s.length && s[j + 1].open) j++; const last = runs[runs.length - 1]; if (last && (i - last[1]) * STEP < 1) last[1] = j; else runs.push([i, j]); i = j; }
+    for (const [i, j] of runs) {
+      const len = (j - i) * STEP + 0.3; if (len < 0.8) continue;
+      const n = Math.ceil(len / WIDE), pier = 1.2, span = (len - (n - 1) * pier) / n, low = new Set(s.slice(Math.max(0, i - 3), j + 4).flatMap((q) => [...q.under]));
+      for (let k = 0; k < n; k++) {
+        const at = (m: number) => s[Math.max(0, Math.min(s.length - 1, Math.round(i + (m - 0.15) / STEP)))], mid = span / 2 + k * (span + pier), c = at(mid), a = at(mid - span / 2), b = at(mid + span / 2);
+        out.push({ x: c.x, y: c.y, dir: c.dir, span, crown: Math.min(a.z, b.z, c.z) - roof, left: half + 0.1, right: half + 0.1, flat: true, ...(low.size && { under: [...low] }) });
+      }
+    }
   }
   return out;
 }

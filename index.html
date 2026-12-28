@@ -93,6 +93,11 @@
       <label class="row"><span>Kartenquelle</span><select data-key="source"><option value="overture">Overture (schnell)</option><option value="osm">OpenStreetMap live</option></select></label>
       <label class="row"><span>Stärke der Farbschicht</span><span class="num"><input type="number" data-key="colorDepth" min="0.2" max="3" step="any"><i>mm</i></span></label>
     </details>
+    <details open id="markBox"><summary>Markierungen</summary>
+      <p class="hint">Hebe ein Haus farbig hervor oder stelle ein Symbol wie ein Herz an einen Ort. Im einfarbigen Druck wird jede Markierung ein eigenes Teil zum Einstecken.</p>
+      <div class="exportrow"><button type="button" id="markHouse">Haus markieren</button><button type="button" id="markSymbol">Symbol setzen</button></div>
+      <div id="markers"></div>
+    </details>
     <details open id="tourBox"><summary>Eigene Strecken</summary>
       <label class="drop" id="drop"><input type="file" id="gpx" accept=".gpx,.kml,.kmz,.tcx,.geojson,.json" multiple><span>Strecke laden: GPX, KML, TCX oder GeoJSON</span></label>
       <p class="hint" id="tourHint">Wanderung, Radtour, Rennen, Flug oder jede andere Linie, zum Beispiel als GPX-Export aus Komoot, Strava oder Garmin. <button type="button" id="demo" class="link">Beispiel Base Torres laden</button></p>
@@ -139,6 +144,7 @@
     <div id="stereoBox">
       <b>Neu messen aus Satellitenbildern</b>
       <p id="stereoText" aria-live="polite"></p>
+      <label class="row" id="stereoNameRow" hidden><span>Name der Messung</span><input type="text" id="stereoName" maxlength="60"></label>
       <progress id="stereoBar" max="1" hidden></progress>
       <div class="exportrow"><button type="button" id="stereo">Geht das hier?</button><button type="button" id="stereoGo" class="primary" hidden>Messung starten</button><button type="button" id="stereoStop" hidden>Abbrechen</button></div>
     </div>
