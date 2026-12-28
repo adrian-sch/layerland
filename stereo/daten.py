@@ -1,6 +1,6 @@
 """Satellitenbilder und 30-m-Grundmodell für einen Ort laden (frei, ohne Anmeldung)."""
-import collections, concurrent.futures as cf, json, os, urllib.request
-os.environ.update(GDAL_DISABLE_READDIR_ON_OPEN='EMPTY_DIR', GDAL_HTTP_TIMEOUT='25', GDAL_HTTP_MAX_RETRY='3', GDAL_HTTP_RETRY_DELAY='1', AWS_NO_SIGN_REQUEST='YES')
+import collections, concurrent.futures as cf, json, os, time, urllib.request
+os.environ.update(GDAL_DISABLE_READDIR_ON_OPEN='EMPTY_DIR', GDAL_CACHEMAX='64', GDAL_HTTP_TIMEOUT='240', GDAL_HTTP_CONNECTTIMEOUT='15', GDAL_HTTP_LOW_SPEED_TIME='25', GDAL_HTTP_LOW_SPEED_LIMIT='2000', GDAL_HTTP_MAX_RETRY='3', GDAL_HTTP_RETRY_DELAY='1', CPL_VSIL_CURL_NON_CACHED='/vsicurl/https://sentinel-cogs.s3', AWS_NO_SIGN_REQUEST='YES')
 import numpy as np, rasterio
 from pyproj import Transformer
 from rasterio.transform import from_origin
@@ -50,7 +50,35 @@ def grundmodell(lat, lon, epsg, X0, Y1, N):
     return dem
 
 
+def fenster(h, B, n, versuche=3, pause=4):
+    """Ausschnitt eines Bildes laden. Der Bilderserver stockt manchmal minutenlang, deshalb mehrere Versuche"""
+    for i in range(versuche):
+        try:
+            with rasterio.open(h) as d: return d.read(1, window=from_bounds(*B, d.transform), out_shape=(n, n), boundless=True, fill_value=0)
+        except rasterio.errors.RasterioIOError:
+            if i == versuche - 1: raise
+            time.sleep(pause * (i + 1))
+
+
+def auslagern(a, ordner, name):
+    """Bild als Datei ablegen und nur einblenden: der Rechner lädt gerade gebrauchte Teile und kann sie jederzeit verwerfen"""
+    if ordner is None: return a
+    p = os.path.join(ordner, name + '.npy'); np.save(p, a); return np.load(p, mmap_mode='r')
+
+
+def kanal(d, bilder, name, ordner=None):
+    """Aufnahmen in einem Farbkanal (nir, red, green) laden, als {id: Aufnahme}; nicht lesbare fehlen"""
+    def eins(g):
+        try: return g['id'], dict(g, n=auslagern(fenster(g['kanal'][name], d['B'], len(d['dem'])), ordner, f"{name}_{g['id']}"))
+        except Exception as e: fehler.append(f'{type(e).__name__}: {e.__cause__ or e}'[:160]); return None
+    fehler = []
+    with cf.ThreadPoolExecutor(4) as ex: out = dict(r for r in ex.map(eins, {g['id']: g for g in bilder}.values()) if r)
+    if fehler: print(f'{len(fehler)} Bilder ({name}) nicht lesbar, zum Beispiel: {fehler[0]}', flush=True)
+    return out
+
+
 def laden(lat, lon, km, je_bahn=130, log=print):
+    """Klare Aufnahmen und Grundmodell; die Bilder selbst lädt erst die Paarauswahl"""
     F = suche(lat, lon)
     if not F: raise Abbruch('Für diesen Ort gibt es keine Satellitenbilder.')
     code = lambda f: int(str(f['properties'].get('proj:epsg') or f['properties']['proj:code']).split(':')[-1]); bahn = lambda f: f['properties']['s2:product_uri'][33:37]
@@ -72,20 +100,17 @@ def laden(lat, lon, km, je_bahn=130, log=print):
     X0, Y1 = round(cx / 10) * 10 - N * 5, round(cy / 10) * 10 + N * 5; B = (X0, Y1 - N * 10, X0 + N * 10, Y1)
     L = [(k, f) for o in (a, b) for k, f in sorted((q for q in by.items() if q[0][0] == o), key=lambda q: q[1]['properties']['eo:cloud_cover'])[:je_bahn]]
 
-    def lesen(h, n):
-        with rasterio.open(h) as d: return d.read(1, window=from_bounds(*B, d.transform), out_shape=(n, n), boundless=True, fill_value=0)
-
     def eins(q):
         (o, tag), f = q
         try:
-            s = lesen(f['assets']['scl']['href'], N // 2); r = RAND // 2; schlecht = np.isin(s, [0, 1, 3, 8, 9, 10])[r:-r, r:-r].mean()
+            s = fenster(f['assets']['scl']['href'], B, N // 2); r = RAND // 2; schlecht = np.isin(s, [0, 1, 3, 8, 9, 10])[r:-r, r:-r].mean()
             if schlecht > .12: return None
             p = f['properties']; v = winkel.get((p['s2:product_uri'][38:44], o), w[o])
-            return dict(id=f['id'], tag=tag, bahn=o, saz=p['view:sun_azimuth'], sel=p['view:sun_elevation'], vaz=p.get('view:azimuth', v[0]), vin=p.get('view:incidence_angle', v[1]), scl=s, n=lesen(f['assets']['nir']['href'], N))
+            return dict(id=f['id'], tag=tag, bahn=o, saz=p['view:sun_azimuth'], sel=p['view:sun_elevation'], vaz=p.get('view:azimuth', v[0]), vin=p.get('view:incidence_angle', v[1]), kanal={c: f['assets'][c]['href'] for c in ('nir', 'red', 'green') if c in f['assets']})
         except Exception as e: return f'{type(e).__name__}: {e}'[:120]
     with cf.ThreadPoolExecutor(16) as ex: R = list(ex.map(eins, L))
     G = [r for r in R if isinstance(r, dict)]; E = [r for r in R if isinstance(r, str)]; z = collections.Counter(g['bahn'] for g in G)
     log(f'{len(L)} Bilder geprüft, klar: {dict(z)}' + (f', {len(E)} Lesefehler ({E[0]})' if E else ''))
     if min(z[a], z[b]) < 5: raise Abbruch('Es gibt zu wenige wolkenfreie Bilder.')
     dem = grundmodell(lat, lon, epsg, X0, Y1, N)
-    return dict(bilder=G, dem=dem, epsg=epsg, X0=X0, Y1=Y1, bahnen=(a, b), basis=basis)
+    return dict(bilder=G, dem=dem, epsg=epsg, X0=X0, Y1=Y1, B=B, bahnen=(a, b), basis=basis)

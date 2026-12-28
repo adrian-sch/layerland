@@ -37,6 +37,8 @@ Für das 30-m-Gelände, Straßen und Gebäude braucht das Tool weiterhin Interne
 
 Für steile Berge ohne amtliche Daten. Im Tool: Ausschnitt wählen (bis 14 km), Ansicht „Höhenquellen“, „Geht das hier?“, dann „Messung starten“. Das Ergebnis wird automatisch als Quelle ausgewählt. Die Messung läuft auf dem Server weiter, auch wenn der Browser geschlossen wird. Es läuft immer nur eine.
 
+Während der Messung liegen die Satellitenbilder in `server/daten/.bilder_…` statt im Arbeitsspeicher und werden danach gelöscht.
+
 Die Messung braucht deutlich mehr Leistung als der Rest: empfohlen sind 8 GB Arbeitsspeicher. Reicht der Raspberry nicht, denselben Ordner auf dem Laptop starten (siehe „Ohne Raspberry“, dort zusätzlich `../stereo/requirements.txt` installieren), dort messen und die `.tif` aus `server/daten/` im Tool auf dem Raspberry hochladen.
 
 Auch ohne Tool möglich:

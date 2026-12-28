@@ -4,6 +4,7 @@ __pycache__/
 .venv/
 .index.json
 server/daten/.gebaeude/
+server/daten/.bilder_*/
 *.log
 nuerburgring-wallart/arbeit/
 nuerburgring-wallart/ausgabe/
