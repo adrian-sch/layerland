@@ -99,6 +99,18 @@ Reihen und Spalten über `+`/`−` am Rahmen, Drehgriff, Meldung oder Verbreiter
 - **Unsichere Stellen** der Stereomessung: Endpunkt `/api/unsicher/<id>`, Anzeige in der Ansicht „Höhenquellen“.
 - **Titel:** Die Messung hat ein eigenes Namensfeld. Ein Sockeltitel aus der Ortssuche verschwindet, wenn der Ort den Ausschnitt verlässt.
 
+### 6. Offen, als Nächstes: Stereomessung in drei Farbkanälen
+**Schon da:** `server/daten/Torres_del_Paine_v2_stereo.tif`, das verbesserte Gelände des ganzen Massivs (24,6 × 14,6 km, 10 m, UTM 18S). Das Tool lädt es ohne Codeänderung, in Auswahl und „beste verfügbare“. Dort gewinnt bei gleicher Auflösung die alphabetisch letzte Datei, daher der Name mit „v2“. Die ältere `Torres_del_Paine_stereo.tif` bleibt vorerst zum Vergleich, erst nach Rückfrage löschen. Zum Ansehen Vorlage „Berge“ nehmen: Die Stadt-Glättung von 1,5 mm bügelt die Türme weg.
+
+**Aufgabe:** Das Verfahren in `stereo/` einbauen, damit jede neue Messung davon profitiert.
+1. `stereo/daten.py` lädt bisher nur `f['assets']['nir']`. Den Kanal wählbar machen und dieselben Aufnahmen auch mit `red` und `green` lesen.
+2. `messung()` und `putzen()` je Kanal laufen lassen, dann je Bildpunkt den Median nehmen. Punkte mit Unsicherheit über 40 m vorher weglassen, sofern ein anderer Kanal dort etwas hat.
+3. Unsicherheit = Maximum aus dem Median der drei Unsicherheiten und der Streuung zwischen den Kanälen. Nach `.unsicher` schreiben wie bisher.
+4. Unruhige Stellen vertrauensgewichtet glätten, schmale Restspitzen kappen. Vorlage: `torres-del-paine-wallart/gelaende.py`. Die Sonderregel für den Westen und die feste Gipfelliste dort sind **nur** für Torres del Paine und gehören nicht ins allgemeine Verfahren.
+5. Im Tool als Option „gründlich“ anbieten. Rechenzeit grob dreifach, auf dem Raspberry die Kanäle nacheinander rechnen (Arbeitsspeicher).
+
+**Abnahme:** Matterhorn, Eiger, Triglav und Romsdal gegen die amtlichen Höhen (Tabelle in `PLAN-hoehenquellen.md`). Nur übernehmen, wenn der Fehler dort nicht steigt. An Torres del Paine war das Ergebnis sichtbar ruhiger, gegen genaue Vergleichsdaten ist es aber **noch nicht** geprüft.
+
 ### Zurückgestellt (Entscheidung vom 28.12.2026)
 Einzelbäume aus OpenStreetMap, Ebenen auf vier Filamente gruppieren, Pléiades-Gletscherdaten (Import ist vorbereitet, Lizenz nicht kommerziell), Thüringen (Dienst antwortete nicht).
 
